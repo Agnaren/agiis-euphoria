@@ -1,0 +1,4 @@
+*.bat text eol=crlf
+*.luau text eol=lf
+*.md text eol=lf
+*.txt text eol=crlf
