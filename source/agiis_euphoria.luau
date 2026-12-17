@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.2 (agiis_euphoria.luau) for GTA VI 1.0.2.1 under VISE 0.5.x
+-- Agii's Euphoria v7.3 (agiis_euphoria.luau) for GTA VI 1.0.2.1 under VISE 0.5.x
 -- Made by Agnar, with help from Claude Opus 5.5
 --
 -- People react to gunshots, fists, bats, knives and cars the way hurt people do, and more of
@@ -49,7 +49,7 @@
 -- rate some frames get no menu: tick_hz = 240 fixes it, or pick Menu drawing: Overlay.
 
 local TAG = "agiis_euphoria: "
-local VERSION = "7.2"
+local VERSION = "7.3"
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
 end
@@ -118,7 +118,7 @@ local K = {
 	DOWNED_NAMES = {
 		spine = "paralysed", leg_fatal = "leg wound", bleed = "bleeding out", leg = "leg wound", drop = "down",
 		car = "hit by a car", brain = "brain injury", crit = "critical", gut = "winded", wounds = "badly wounded",
-		beaten = "beaten",
+		beaten = "beaten", fall = "fall injury",
 	},
 	-- how fast a wound bleeds: the part of a person's health lost per second (more wounds add up,
 	-- each a little less, never past BLEED_CAP)
@@ -447,6 +447,16 @@ local DEFAULTS = {
 	car_fatal_kmh = 80,
 	car_seizure = 0.4,
 
+	-- falls (v7.3): the speed they land with says how far they fell
+	fall_on = true,
+	fall_hurt_m = 3.0, -- bones break from here
+	fall_severe_m = 6.0, -- lying there crying, then out cold
+	fall_ko_m = 10.0, -- out cold at once
+	fall_deadly_m = 25.0, -- from here most die slowly
+	fall_break = 0.7, -- a fall that hurts breaks a leg or an arm
+	fall_stay_down = 0.3, -- broken bones: never get up while you are near
+	fall_relapse = 0.35, -- out cold: wake up screaming, pass out again, die
+
 	-- panic and shock: what people you shoot do (bystanders react the game's own way)
 	panic_on = true,
 	panic_chance = 0.3, -- runs off screaming
@@ -709,6 +719,8 @@ local PRESETS = {
 			seizure_chance = 0.5, posture_chance = 0.6, daze_fight = 0.3, daze_min_s = 20.0, daze_max_s = 60.0,
 			beg_chance = 0.3, reach_chance = 0.5, crawl_chance = 0.5, look_hand_chance = 0.5, panic_chance = 0.35,
 			shock_chance = 0.2, rocked_chance = 0.05, buckle_chance = 0.4, sound_gap_s = 3.5,
+			fall_hurt_m = 2.5, fall_severe_m = 5.0, fall_ko_m = 8.0, fall_deadly_m = 18.0, fall_break = 0.8,
+			fall_relapse = 0.3,
 		},
 	},
 	{
@@ -720,6 +732,8 @@ local PRESETS = {
 			tough_chance = 0.5, blood_amount = 1.0, look_hand_chance = 0.8, posture_chance = 0.8,
 			seizure_chance = 0.7, panic_chance = 0.3, shock_chance = 0.3, w_charge = 1.5, rocked_chance = 0.15,
 			ko_delay = 0.45, grab_chance = 0.6, buckle_chance = 0.6, crawl_chance = 0.6, sound_gap_s = 3.0,
+			fall_hurt_m = 4.0, fall_severe_m = 8.0, fall_ko_m = 13.0, fall_deadly_m = 30.0, fall_break = 0.6,
+			fall_stay_down = 0.2,
 		},
 	},
 	{
@@ -733,6 +747,7 @@ local PRESETS = {
 			look_hand_chance = 0.85, posture_chance = 0.9, seizure_chance = 0.95, seizure_max_s = 24.0,
 			daze_fall = 0.5, car_seizure = 0.5, panic_chance = 0.35, shock_chance = 0.4, head_reflex = 0.7,
 			bleed_speed = 0.5, blood_amount = 1.25, drip_max = 12, trail_max = 20, pool_limit = 6, sound_gap_s = 1.5,
+			fall_ko_m = 9.0, fall_deadly_m = 22.0, fall_break = 0.85, fall_stay_down = 0.5, fall_relapse = 0.55,
 		},
 	},
 }
@@ -885,7 +900,7 @@ local S: { [string]: any } = {
 		head = 0, spine = 0, legs = 0, drops = 0, recovered = 0, tough = 0, caught = 0, kos = 0, dazes = 0,
 		bat_kills = 0, bled = 0, car_hits = 0, cuts = 0, survivors = 0, seizures = 0, panics = 0, crits = 0,
 		stuns = 0, shocks = 0, rocked = 0, gaveup = 0, revived = 0, wounded = 0, head_kills = 0, head_hits = 0,
-		reflexes = 0, crawls = 0, buckles = 0, suckers = 0, risen = 0, frozen = 0,
+		reflexes = 0, crawls = 0, buckles = 0, suckers = 0, risen = 0, frozen = 0, falls = 0, broke = 0,
 	},
 	gun = nil :: number?, -- the gun type in your hand (1 pistol ... 6 other), nil for no gun
 	counted = {}, -- handle -> true: a death already counted (every kill counts once)
@@ -917,9 +932,10 @@ local S: { [string]: any } = {
 }
 -- N natives, P pushes, T tracking, H hits, W wounds and deaths, Fx posturing, seizures, reaching
 -- and crawling, B blood, F fights, Car car hits, U per-person updates, Scan finding people, Pn panic
--- and shock of the people you shoot, Lab tests, M the menu, Sv named saves, Rx head reflexes, Wp guns
-local N, P, T, H, W, Fx, B, F, Car, U, Scan, Pn, Lab, M, Sv, Rx, Wp = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-	{}, {}, {}, {}, {}
+-- and shock of the people you shoot, Lab tests, M the menu, Sv named saves, Rx head reflexes, Wp guns,
+-- Fl falls
+local N, P, T, H, W, Fx, B, F, Car, U, Scan, Pn, Lab, M, Sv, Rx, Wp, Fl = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+	{}, {}, {}, {}, {}, {}, {}
 
 -- a short message on screen (and in the log)
 local function note(msg: string)
@@ -1664,6 +1680,8 @@ function T.track(h: string)
 		crawl_x = 0,
 		crawl_y = 0,
 		crawl_hand = 0,
+		crawl_yaw = 99, -- which way they lay at the last pull (99: not looked at)
+		crawl_spun = false, -- turned round instead of moving: the pull doesn't learn up
 		buckles = 0, -- times the knees buckled
 		fx_start = 0,
 		fx_flip = 1,
@@ -1671,10 +1689,29 @@ function T.track(h: string)
 		fx_mode = "", -- "" pushes on bones, "shake" the whole body trembles instead
 		fx_sound = 0,
 		fx_unsilenced = false, -- out cold but seizing: their voice is on for the grunts
+		fx_ok = false, -- the pushes moved their hands: the strength may be passed on
+		fx_yaw = 99, -- which way the shoulders lie (99: not looked at yet)
+		fx_yaw_t = 0,
+		fx_turn = 0, -- how fast the body turns (rad/s, smoothed)
+		fx_hold = 0, -- no pushes until then (the body was turning)
+		fx_eased = 0,
 		gaze = "wound", -- frozen in shock: "wound" or "you"
 		gaze_t = 0,
 		side_x = 0, -- buckled knees: the way they stagger
 		side_y = 0,
+		-- v7.3: falls
+		fall_next = 0, -- next look at how fast they move down
+		fall_air = false, -- falling right now
+		fall_t0 = 0, -- world time the fall began
+		fall_top = 0, -- where it began (body height)
+		fall_v = 0, -- fastest downward speed in it (m/s)
+		fall_quiet = 0, -- until then a health drop is the landing's, not a hit
+		fall_h = 0, -- the last fall that hurt: how high (m)
+		fall_relapse = false, -- out cold: will wake up screaming
+		fall_doom = false, -- the next time out cold is for good
+		fall_stay = false, -- broken bones: lies there while you are near
+		broken = "", -- "leg" | "arm": broken in a fall
+		leg_next = 0, -- a broken leg gives way next at
 	}
 	T.measure(t)
 	S.tracked[h] = t
@@ -2406,6 +2443,7 @@ function W.recover(t: { [string]: any }, why: string)
 	t.seen_t = S.now
 	t.grace_until = S.now + 1.0
 	t.live = true
+	t.fall_stay = false
 	if cfg.wounded_walk then
 		t.limp = 1.0
 		N.injured_walk(h, true, 1.0) -- limps from now on
@@ -2472,6 +2510,8 @@ function W.start_downed(t: { [string]: any }, kind: string, bone: number?, letha
 	t.crawl_next = S.now + rand_range(1.5, 3.0)
 	t.crawl_n = 0
 	t.crawl_moved = 0
+	t.crawl_yaw = 99
+	t.crawl_spun = false
 	W.hold(t)
 	if not fatal then
 		W.set_real(t, 0.2)
@@ -2493,7 +2533,7 @@ function W.start_downed(t: { [string]: any }, kind: string, bone: number?, letha
 		N.injured_walk(h, true, 1.0)
 	end
 	W.bloody_hands(t)
-	N.voice(t, if kind == "spine" or kind == "crit" then "scream" else "hit", 0.4)
+	N.voice(t, if kind == "spine" or kind == "crit" or kind == "fall" then "scream" else "hit", 0.4)
 
 	if kind == "spine" then
 		S.stats.spine += 1
@@ -2788,7 +2828,9 @@ function W.wake(t: { [string]: any })
 	call("PED::_UNBLOCK_PED_GETUP", "h->", h)
 	N.voice(t, "moan", 0.5)
 	local beaten = t.ko_cause == "fist" or t.ko_cause == "bat"
-	if t.ko_cause == "wounds" then
+	if t.ko_cause == "fall" then
+		Fl.woke(t)
+	elseif t.ko_cause == "wounds" then
 		W.recover(t, "came round, badly hurt")
 	elseif cfg.daze_on and (t.wake_daze or (cfg.wake_daze and not (beaten and chance(cfg.aftermath)))) then
 		W.start_daze(t, "wake")
@@ -3067,7 +3109,10 @@ end
 -- once-a-second jolts after one stuck person).
 -------------------------------------------------------------------------------------------------
 Fx.GAIN = { posture = 0.35, seize = 0.6, reach = 0.3, cover = 0.3 } -- learned, shared by everyone
-Fx.MAX = { posture = 6.0, seize = 6.0, reach = 3.0, cover = 4.0 }
+Fx.MAX = { posture = 3.0, seize = 3.0, reach = 2.0, cover = 2.5 }
+-- the most one person's learning passes on to everyone after them: a body that lies on its arms
+-- can't make everyone's pushes run away (v7.2 let it climb to 6, and bodies spun round)
+Fx.SHARE = { posture = 1.0, seize = 1.5, reach = 0.9, cover = 0.9 }
 Fx.CRAWL = 2.5 -- the pull of one crawl, learned from how far people move
 Fx.crawl_logs = 0
 
@@ -3082,6 +3127,11 @@ function Fx.start(t: { [string]: any }, kind: string, dur: number)
 	t.fx_moved = 0
 	t.fx_bad = 0
 	t.fx_mode = ""
+	t.fx_ok = false
+	t.fx_yaw = 99
+	t.fx_turn = 0
+	t.fx_hold = 0
+	t.fx_eased = 0
 	t.fx_arm = if rand() < 0.5 then K.L_HAND else K.R_HAND
 	table.clear(t.fx_arms)
 	t.fx_rise = math.min(rand_range(2.5, 4.0), dur * 0.45)
@@ -3098,8 +3148,8 @@ function Fx.start(t: { [string]: any }, kind: string, dur: number)
 end
 
 function Fx.stop(t: { [string]: any })
-	if t.fx ~= "" and t.fx_mode == "" then
-		Fx.GAIN[t.fx] = math.clamp(t.fx_gain, 0.05, Fx.MAX[t.fx] or 5)
+	if t.fx ~= "" and t.fx_mode == "" and t.fx_ok then
+		Fx.GAIN[t.fx] = math.clamp(t.fx_gain, 0.05, Fx.SHARE[t.fx] or 1)
 	end
 	if t.fx_unsilenced then
 		t.fx_unsilenced = false
@@ -3133,6 +3183,7 @@ function Fx.calibrate(t: { [string]: any }, z: number, want_up: boolean)
 			t.fx_gain = math.max(0.05, t.fx_gain * 0.7)
 		else
 			t.fx_bad = 0
+			t.fx_ok = true
 			if S.force_note ~= "working" and moved > 0.04 then
 				S.force_note = "working"
 				log(string.format("posturing/seizures: pushes on bones work (strength %.2f)", t.fx_gain))
@@ -3324,6 +3375,64 @@ function Fx.shake(t: { [string]: any })
 	Fx.grunt(t, fade)
 end
 
+-- Which way a body lies on the ground: the line from the hips to the neck (99: can't tell, as when
+-- sitting up). Rolling over doesn't change it; turning round on the spot does.
+function Fx.spine_yaw(h: string): number
+	local ok1, ax, ay = N.bone_pos(h, K.PELVIS)
+	local ok2, bx, by = N.bone_pos(h, K.NECK_BONE)
+	if not (ok1 and ok2) or (bx - ax) ^ 2 + (by - ay) ^ 2 < 0.04 then
+		return 99
+	end
+	return math.atan2(by - ay, bx - ax)
+end
+
+-- the smaller turn from one way to another (radians, -pi..pi)
+function Fx.turn_between(a: number, b: number): number
+	local d = b - a
+	if d > math.pi then
+		d -= 2 * math.pi
+	elseif d < -math.pi then
+		d += 2 * math.pi
+	end
+	return d
+end
+
+-- A body that turns round on the spot while its limbs are pushed: the pushes are too strong for how
+-- it lies (on an arm, against a wall). Ease off and pause; the third time, no more pushes for them.
+function Fx.turning(t: { [string]: any }): boolean
+	if S.now < t.fx_hold then
+		return true
+	end
+	local gap = S.now - t.fx_yaw_t
+	if gap < 0.2 then
+		return false
+	end
+	local yaw, last = Fx.spine_yaw(t.handle), t.fx_yaw
+	t.fx_yaw, t.fx_yaw_t = yaw, S.now
+	if yaw == 99 or last == 99 or gap > 0.6 then
+		return false
+	end
+	local d = Fx.turn_between(last, yaw)
+	if math.abs(d) > 2.0 then
+		return false -- a jolt, not a turn
+	end
+	-- how far it turned lately: the trembling of a seizure goes both ways and cancels out, a body
+	-- that keeps turning one way (a sixth of a turn a second or faster) adds up
+	t.fx_turn = t.fx_turn * 0.8 + d
+	if math.abs(t.fx_turn) < 1.0 then
+		return false
+	end
+	t.fx_turn = 0
+	t.fx_eased += 1
+	t.fx_gain = math.max(0.05, t.fx_gain * 0.5)
+	t.fx_hold = S.now + 1.0
+	if t.fx_eased >= 3 then
+		t.fx_mode = if t.fx == "seize" then "shake" else "calm"
+	end
+	log_once("fx_spin", "posturing/seizures: a body began to turn round on the spot; its pushes were eased")
+	return true
+end
+
 function Fx.tick(t: { [string]: any })
 	if t.fx == "" then
 		return
@@ -3345,6 +3454,9 @@ function Fx.tick(t: { [string]: any })
 	if S.now >= t.fx_next - 0.5 then
 		t.fx_next = S.now + 1.0
 		P.queue(h, 0, 0, 0, 0.7, 0.2, 1.0)
+	end
+	if t.fx_mode == "calm" or Fx.turning(t) then
+		return
 	end
 	local okc, cx, cy, cz = N.bone_pos(h, K.CHEST)
 	if not okc then
@@ -3389,6 +3501,16 @@ function Fx.crawl(t: { [string]: any })
 	end
 	t.crawl_x, t.crawl_y = px, py
 	t.crawl_n += 1
+	-- turned round since the last pull instead of moving: the pull is too strong for how they
+	-- lie; it eases, and this time they only moan
+	local yaw, last = Fx.spine_yaw(h), t.crawl_yaw
+	t.crawl_yaw = yaw
+	if yaw ~= 99 and last ~= 99 and math.abs(Fx.turn_between(last, yaw)) > 0.7 then
+		t.crawl_spun = true
+		Fx.CRAWL = math.max(0.5, Fx.CRAWL * 0.75)
+		N.voice(t, "moan", 2.0)
+		return
+	end
 	local dx, dy = normalize(px - S.px, py - S.py)
 	dx, dy = rotate(dx, dy, rand_range(-0.35, 0.35))
 	local g = Fx.CRAWL * cfg.crawl_force
@@ -3412,8 +3534,8 @@ function Fx.crawl(t: { [string]: any })
 	if t.crawl_n == 6 then
 		-- five pulls done: learn from how far they got
 		local m = t.crawl_moved
-		if m < 0.3 then
-			Fx.CRAWL = math.min(12, Fx.CRAWL * 1.6)
+		if m < 0.3 and not t.crawl_spun then
+			Fx.CRAWL = math.min(8, Fx.CRAWL * 1.6)
 		elseif m > 4.0 then
 			Fx.CRAWL = math.max(0.5, Fx.CRAWL * 0.6)
 		end
@@ -4164,6 +4286,7 @@ function Car.start(t: { [string]: any }, lethal: boolean)
 	t.car_kmh = kmh
 	t.car_lethal = lethal
 	t.car_real = T.real(t)
+	t.fall_h = 0
 	S.stats.car_hits += 1
 	S.last_event = string.format("hit by a car, %.0f km/h", kmh)
 	if cfg.log_hits then
@@ -4199,6 +4322,12 @@ function Car.tick(t: { [string]: any })
 				B.pack(h, cfg.pack_face, f * cfg.blood_amount)
 			end
 		end
+	end
+	-- thrown off something high: the fall can be worse than the hit
+	if cfg.fall_on and t.fall_h >= math.max(cfg.fall_severe_m, cfg.fall_hurt_m + 0.5) and k < deadly then
+		S.stats.falls += 1
+		log(string.format("fall: thrown %.1f m by a car (%.0f km/h): %s", t.fall_h, k, Fl.hit_ground(t, t.fall_h)))
+		return
 	end
 	if t.car_lethal or k >= deadly then
 		if k >= deadly * 1.4 or rand() < 0.45 then
@@ -5065,6 +5194,260 @@ function U.shock_tick(t: { [string]: any })
 	F.drip_check(t, up)
 end
 -------------------------------------------------------------------------------------------------
+-- Falls (v7.3). Someone the mod watches falls from a height and lands: the speed they hit the
+-- ground with says how far they fell. Nobody dies on impact (the hidden health holds them). From
+-- Hurt from bones break: a leg that gives way, an arm held to the body, or they never get up while
+-- you are near. From Severe from they lie there crying until they pass out; from Knocked out from
+-- they are out cold at once. Some of those wake up screaming, pass out again and die slowly; the
+-- higher the fall, the more never wake up. Not in cars, not into water.
+-------------------------------------------------------------------------------------------------
+Fl.G2 = 19.62 -- twice the pull of gravity
+-- standing or moving: the fall does it all (lying there already: a high fall makes it deadly)
+Fl.ON_FEET = { watch = true, daze = true, stun = true, rocked = true, panic = true, shock = true, rise = true,
+	buckle = true }
+
+-- the heights in use: the menu's, kept in order
+function Fl.heights(): (number, number, number, number)
+	local hurt = cfg.fall_hurt_m
+	local severe = math.max(hurt + 0.5, cfg.fall_severe_m)
+	local ko = math.max(severe + 0.5, cfg.fall_ko_m)
+	return hurt, severe, ko, math.max(ko + 1, cfg.fall_deadly_m)
+end
+
+-- Every update of a person, before their hits are read. True while a fall's landing may still take
+-- health: that health is the fall's, not a hit.
+function Fl.watch(t: { [string]: any }, st: string): boolean
+	if not cfg.fall_on or st == "dying" or st == "head" then
+		t.fall_air = false
+		return false
+	end
+	local h = t.handle
+	if t.fall_air then
+		local _, _, vz = N.velocity(h)
+		local el = S.now - t.fall_t0
+		if vz < -1.5 and el < 10 then
+			t.fall_v = math.max(t.fall_v, -vz)
+			return true
+		end
+		-- down (or no longer falling)
+		t.fall_air = false
+		t.fall_next = S.now + 0.5
+		t.fall_quiet = S.now + 0.6
+		if el < 10 then
+			Fl.landed(t, st, el)
+		end
+		return true
+	end
+	if t.broken == "arm" and st == "watch" and T.upright(t) then
+		W.hands(t) -- holding the broken arm
+	end
+	if S.now < t.fall_next then
+		return S.now < t.fall_quiet
+	end
+	t.fall_next = S.now + 0.1
+	local _, _, vz = N.velocity(h)
+	if vz > -4.0 then
+		if t.broken == "leg" and st == "watch" and S.now >= t.leg_next then
+			Fl.leg(t)
+		end
+		return S.now < t.fall_quiet
+	end
+	-- falling (in a car going downhill isn't)
+	local okv, inv = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false)
+	local ok, _, _, z = N.coords(h)
+	if (okv and inv == true) or not ok then
+		t.fall_next = S.now + 2
+		return false
+	end
+	t.fall_air = true
+	t.fall_t0 = S.now
+	t.fall_v = -vz
+	-- the top: where a fall this fast began. A real fall is seen at 4-5 m/s, about a metre down; more
+	-- is a jolt of the physics, so it adds no more than 1.5 m.
+	t.fall_top = z + math.min(vz * vz, 29.4) / Fl.G2
+	t.fall_h = 0
+	return true
+end
+
+-- Landed after el seconds in the air.
+function Fl.landed(t: { [string]: any }, st: string, el: number)
+	local h = t.handle
+	local ok, _, _, z = N.coords(h)
+	if not ok then
+		return
+	end
+	-- the speed they hit the ground with, no faster than the time in the air allows (a physics jolt
+	-- isn't a fall) and no higher than the drop they really made
+	local v = math.min(t.fall_v, 9.81 * (el + 0.5) + 2)
+	local m = math.min(v * v / Fl.G2, t.fall_top - z + 0.5) - 0.3
+	local hurt, severe = Fl.heights()
+	if m < hurt or N.flag("ENTITY::IS_ENTITY_IN_WATER", h) then
+		return
+	end
+	-- hurt already: it goes worse
+	if t.wounds > 0 or t.bleed_fast + t.bleed_slow > 0 then
+		m = m * 1.25 + 1
+	end
+	t.fall_h = m
+	if st == "car" then
+		return -- the car hit decides, with the fall in mind
+	end
+	local what = ""
+	if st == "downed" or st == "ko" then
+		N.sound(h, "scream")
+		what = "while down"
+		if m >= severe then
+			if st == "ko" then
+				t.ko_dies = true
+			else
+				t.fatal = true
+				t.end_t = math.max(t.end_t, S.now + rand_range(15, 40))
+			end
+			t.live = false
+			what = "while down: dying"
+		end
+		S.last_event = string.format("fell %.0f m %s", m, what)
+	elseif Fl.ON_FEET[st] then
+		what = Fl.hit_ground(t, m)
+	else
+		return
+	end
+	S.stats.falls += 1
+	log(string.format("fall: %.1f m (%.1f m/s, %.1f s in the air): %s", m, t.fall_v, el, what))
+end
+
+-- What a fall does to someone on their feet; returns what happened (for the log).
+function Fl.hit_ground(t: { [string]: any }, m: number): string
+	local h = t.handle
+	local _, severe, ko = Fl.heights()
+	if t.rag_lock then
+		F.unlock(t)
+	end
+	t.fall_doom = false
+	t.fall_relapse = false
+	t.fall_stay = false
+	if cfg.blood_on and m >= severe then
+		B.pack(h, cfg.pack_body, math.clamp(m / ko, 0.3, 1) * cfg.blood_amount * 0.6)
+		if m >= ko then
+			B.pack(h, cfg.pack_face, 0.5 * cfg.blood_amount)
+		end
+	end
+	if m >= ko then
+		Fl.knock_out(t, m, string.format("fell %.0f m: out cold", m))
+		return "out cold" .. (if t.ko_dies then ", won't wake" elseif t.fall_relapse then ", will wake screaming" else "")
+	elseif m >= severe then
+		-- lying there crying, then out cold from the pain
+		W.start_downed(t, "fall", nil, false, false, rand_range(10, 25))
+		t.after = "ko"
+		S.last_event = string.format("fell %.0f m: badly hurt", m)
+		return "lying there crying, then out cold"
+	elseif chance(cfg.fall_break) then
+		return Fl.broken(t, string.format("fell %.0f m", m))
+	end
+	-- bruised: sore, a limp, up again
+	N.voice(t, "hit", 0.5)
+	t.limp = math.max(t.limp, 0.5)
+	if cfg.wounded_walk then
+		N.injured_walk(h, true, t.limp)
+	end
+	S.last_event = string.format("fell %.0f m: bruised", m)
+	return "bruised"
+end
+
+-- Out cold after a fall. Some wake up screaming and pass out again for good (Wake up screaming);
+-- of the others, the higher the fall, the more never wake up.
+function Fl.knock_out(t: { [string]: any }, m: number, why: string)
+	local _, severe, _, deadly = Fl.heights()
+	local dies = t.fall_doom
+	t.fall_doom = false
+	t.fall_relapse = false
+	if not dies then
+		if chance(cfg.fall_relapse) then
+			t.fall_relapse = true
+		else
+			dies = chance(0.1 + 0.8 * math.clamp((m - severe) / (deadly - severe), 0, 1))
+		end
+	end
+	W.start_ko(t, "fall", why, dies)
+	t.wake_daze = false
+end
+
+-- Waking up after a fall: screaming (then out again, for good), or with broken bones.
+function Fl.woke(t: { [string]: any })
+	if t.fall_relapse then
+		t.fall_relapse = false
+		W.start_downed(t, "fall", nil, false, false, rand_range(6, 14))
+		t.after = "ko"
+		t.fall_doom = true
+		N.sound(t.handle, "scream")
+		S.last_event = "woke up screaming"
+		log("fall: woke up screaming, will pass out again and die")
+		return
+	end
+	if chance(math.min(1, cfg.fall_break * 1.3)) then
+		log("fall: woke up with " .. Fl.broken(t, "woke up"))
+	else
+		W.recover(t, "woke up after the fall")
+	end
+end
+
+-- Broken bones: some never get up while you are near (lying there crying, some crawl); the others
+-- limp off on a leg that gives way, or hold a broken arm, in no shape to fight.
+function Fl.broken(t: { [string]: any }, why: string): string
+	local h = t.handle
+	S.stats.broke += 1
+	if chance(cfg.fall_stay_down) then
+		W.start_downed(t, "fall", nil, false, false, rand_range(30, 60))
+		t.fall_stay = true
+		S.last_event = why .. ": can't get up"
+		return "broken bones, can't get up"
+	end
+	t.fought_back = true
+	t.wounds = math.max(t.wounds, 1) -- groaning, watched longer
+	if chance(0.65) then
+		W.recover(t, why .. ": broken leg")
+		t.broken = "leg"
+		t.leg_next = S.now + rand_range(2.0, 5.0)
+		t.slow_w = math.min(t.slow_w, 0.65)
+		call("PED::SET_PED_MAX_MOVE_BLEND_RATIO", "h,f32->", h, 1.0) -- walking only
+		return "broken leg"
+	end
+	W.recover(t, why .. ": broken arm")
+	t.broken = "arm"
+	local right = rand() < 0.5
+	t.wound_tag = if right then K.R_UPPERARM else K.L_UPPERARM
+	t.wound_arm = if right then K.IK_LEFT else K.IK_RIGHT
+	call("WEAPON::MAKE_PED_DROP_WEAPON", "h,b,i32,b,b->h", h, false, 0, false, false)
+	return "broken arm"
+end
+
+-- A broken leg gives way now and then while they walk (no running: a reaction that ended since may
+-- have let them run again).
+function Fl.leg(t: { [string]: any })
+	local h = t.handle
+	call("PED::SET_PED_MAX_MOVE_BLEND_RATIO", "h,f32->", h, 1.0)
+	t.leg_next = S.now + rand_range(4.0, 10.0)
+	if N.speed(h) < 1.0 or N.is_ragdoll(h) or t.floor_until > S.now then
+		t.leg_next = S.now + 1.0
+		return
+	end
+	W.fall(t, rand_range(1200, 2400), cfg.lurch_force * 0.4)
+	N.voice(t, if chance(0.6) then "scream" else "hit", 0.5)
+	S.last_event = "broken leg gave way"
+end
+
+-- The fall test: lifts the person m metres straight up and lets go.
+function Fl.test(t: { [string]: any }, m: number)
+	local h = t.handle
+	local ok, x, y, z = N.coords(h)
+	if not ok then
+		return
+	end
+	call("ENTITY::SET_ENTITY_COORDS", "h,v3,b,b,b,b->", h, x, y, z + m, false, false, false, false)
+	N.ragdoll(h, K.RELAX, 4000, 6000)
+	t.fall_next = 0
+end
+-------------------------------------------------------------------------------------------------
 -- Per-person updates
 -------------------------------------------------------------------------------------------------
 function U.bone_text(bone: number?): string
@@ -5797,6 +6180,9 @@ function U.downed_tick(t: { [string]: any })
 			N.sound(h, if rand() < 0.6 then "plead" else "scream")
 		elseif t.kind == "gut" then
 			N.sound(h, "moan")
+		elseif t.kind == "fall" and t.fall_doom then
+			N.sound(h, if rand() < 0.7 then "scream" else "plead") -- woke up screaming
+			gap *= 0.6
 		elseif t.fatal and t.end_t - S.now < 4.0 then
 			N.sound(h, "moan") -- fading
 			gap *= 1.4
@@ -5815,6 +6201,11 @@ function U.downed_tick(t: { [string]: any })
 		elseif t.after == "daze" then
 			t.after = ""
 			W.start_daze(t, "car")
+		elseif t.after == "ko" then
+			t.after = ""
+			Fl.knock_out(t, t.fall_h, if t.fall_doom then "passed out again" else "out cold from the pain")
+		elseif t.fall_stay and N.dist(h) < 60 then
+			t.end_t = S.now + 15 -- broken bones: still lying there while you are close
 		else
 			W.recover(t, name .. ": got back up")
 		end
@@ -6029,6 +6420,13 @@ function U.ped(t: { [string]: any })
 		end
 	end
 	local drop = t.last_hp - hp
+	-- a fall: the landing's own damage is the fall's, not a hit (Fl decides what it does)
+	if Fl.watch(t, st) then
+		st = t.state
+		if S.now - S.shot_t > 0.6 then
+			drop = 0
+		end
+	end
 	if st ~= "car" and drop > (if st == "watch" then 0 else 1) and S.now >= t.grace_until then
 		local hit = H.read(t, drop)
 		-- people on the ground or out cold: bleeding moves health a little, only real hits count
@@ -6368,7 +6766,7 @@ end
 -------------------------------------------------------------------------------------------------
 Lab.TESTS = { "Death", "Head shot", "Spine", "Legs", "Bleed", "Knockout", "Concussion", "Bat fatal", "Neck",
 	"Seizure", "Arms up", "Frozen", "Critical", "Panic", "Charge", "Lost", "Rocked", "Out on feet", "Gives up",
-	"Wounded", "Head reflex", "Crawl", "Buckle", "Get up" }
+	"Wounded", "Head reflex", "Crawl", "Buckle", "Get up", "Fall 5 m", "Fall 8 m", "Fall 12 m", "Fall 25 m" }
 Lab.later = {} :: { { at: number, t: { [string]: any }, n: number } }
 
 -- the head reflex test: three reflexes, a second apart, on someone lying there
@@ -6452,6 +6850,8 @@ function Lab.run_test()
 	elseif name == "Buckle" then
 		t.wounds = math.max(t.wounds, 2)
 		W.start_buckle(t, { zone = "belly", bone = nil })
+	elseif string.sub(name, 1, 5) == "Fall " then
+		Fl.test(t, tonumber(string.match(name, "%d+")) or 5)
 	elseif name == "Get up" then
 		W.start_rise(t, "stand", K.HEAD_BONE)
 	elseif name == "Critical" then
@@ -6572,6 +6972,7 @@ M.MORE = {
 	downed_finish = "How often a body shot finishes off someone already on the ground. Headshots finish them 2.5 times as often; arm and leg shots spare them if Limb hit spares is on.",
 	drip_kind = "Small uses the game's small blood marks (experimental). If you don't see any drops, pick Pool: small pools instead.",
 	enabled = "Off gives you the normal game back right away; everyone the mod is busy with is let go. Your settings stay. Ctrl+Shift+R works in game too, without the menu.",
+	fall_on = "New in v7.3. A fall hurts, the higher the worse: broken bones, crying on the ground until they pass out, or out cold at once. Nobody dies on impact; some wake up screaming and die slowly. Water is safe.",
 	fight_on = "Fist fights last longer and every punch gets a reaction: heads snap back, people stagger, get rocked, fall, cough blood, give up or come back for more.",
 	fist_ko = "With this on, fists never kill: a beating that would kill knocks them out instead, and they stay out longer the more you hit them.",
 	guard_on = "Experimental test. On the first shots the mod tries the game's own damage settings on some people and compares, then writes in vise.log if they work. It changes nothing you would notice.",
@@ -6796,6 +7197,8 @@ function M.info_text(id: string): string
 		return string.format("%d rocked, %d sucker", st.rocked, st.suckers)
 	elseif id == "wounded" then
 		return string.format("%d gave out, %d buckled", st.wounded, st.buckles)
+	elseif id == "falls" then
+		return string.format("%d hurt, %d broken", st.falls, st.broke)
 	elseif id == "moves" then
 		return string.format("%d reflex, %d crawl", st.reflexes, st.crawls)
 	elseif id == "last" then
@@ -7074,6 +7477,7 @@ local TABS: { { any } } = {
 		In("panics", "Panic/shock"),
 		In("fights", "Fights"),
 		In("wounded", "Wounded"),
+		In("falls", "Falls"),
 		In("moves", "Reflex/crawl"),
 		In("last", "Last"),
 		In("buffer", "Hidden health"),
@@ -7321,6 +7725,15 @@ local TABS: { { any } } = {
 		Sl("car_hurt_kmh", "Injured above", 5, 120, 5, "%.0f km/h", "A car hit faster than this hurts.\n**Left:** bumps hurt.\n**Right:** only fast hits."),
 		Sl("car_fatal_kmh", "Deadly above", 10, 200, 5, "%.0f km/h", "A car hit faster than this kills.\n**Left:** slow hits kill.\n**Right:** only very fast."),
 		Pc("car_seizure", "Head trauma", "How often a car hit hurts the head: out cold, seizing.\n**Left:** never.\n**Right:** often."),
+		Hd("Falls"),
+		Tg("fall_on", "Fall damage", "Falls from a height hurt: broken bones, out cold, slow deaths.\n**On:** the mod.\n**Off:** the game."),
+		Sl("fall_hurt_m", "Hurt from", 1, 15, 0.5, "%.1f m", "A fall higher than this breaks bones.\n**Left:** small falls hurt.\n**Right:** only high ones."),
+		Sl("fall_severe_m", "Severe from", 2, 25, 0.5, "%.1f m", "Higher: they lie there crying, then pass out.\n**Left:** lower.\n**Right:** higher."),
+		Sl("fall_ko_m", "Out cold from", 3, 40, 0.5, "%.1f m", "Higher than this knocks them out at once.\n**Left:** lower.\n**Right:** higher."),
+		Sl("fall_deadly_m", "Deadly height", 5, 60, 1, "%.0f m", "From this high most die slowly, out cold.\n**Left:** lower.\n**Right:** higher."),
+		Pc("fall_break", "Broken bones", "How often a fall that hurts breaks a leg or an arm.\n**Left:** never.\n**Right:** always."),
+		Pc("fall_stay_down", "Never get up", "Broken bones: how many stay down while you are near.\n**Left:** none.\n**Right:** all."),
+		Pc("fall_relapse", "Wake screaming", "Out cold from a fall: how many wake up screaming, then die.\n**Left:** none.\n**Right:** all."),
 		Hd("Panic & shock"),
 		Tg("panic_on", "Panic & shock", "People you wound may panic or go into shock.\n**On:** yes.\n**Off:** no, they act normal."),
 		Pc("panic_chance", "Panic: run", "How often someone you wound runs off screaming.\n**Left:** never.\n**Right:** most, cowards first."),
@@ -7940,8 +8353,9 @@ local function world_update()
 	local odd = S.wtick % 2
 	for _, h in list do
 		local t = S.tracked[h]
-		-- quiet people every other update, everyone else every update
-		if t ~= nil and (t.state ~= "watch" or t.slot == odd or t.bleed_fast + t.bleed_slow > 0) then
+		-- quiet people every other update, everyone else every update (falling: every update)
+		if t ~= nil and (t.state ~= "watch" or t.slot == odd or t.bleed_fast + t.bleed_slow > 0 or t.fall_air
+			or t.broken == "arm") then
 			t.dtw = S.now - t.last_upd
 			t.last_upd = S.now
 			local ok, err = pcall(U.ped, t)

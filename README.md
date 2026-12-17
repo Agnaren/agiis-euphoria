@@ -10,7 +10,7 @@ fights last long and end in knockouts and concussions.
 
 ## Download
 
-Get **Agiis-Euphoria-v7.2.zip** from the [Releases](../../releases/latest) page.
+Get **Agiis-Euphoria-v7.3.zip** from the [Releases](../../releases/latest) page.
 
 ## What it does
 
@@ -29,6 +29,9 @@ Get **Agiis-Euphoria-v7.2.zip** from the [Releases](../../releases/latest) page.
 - **Blood:** wounds bleed, drip as people move, and people bleed out. Blood on the ground is kept
   light so the game runs well on any PC (turn it up in the Blood tab).
 - **Cars:** what happens to someone you hit depends on how fast you were going.
+- **Falls:** a fall from a height hurts by how high it was: a broken leg that gives way, a broken
+  arm held to the body, lying there crying until they pass out, or out cold at once. Nobody dies on
+  impact, but some wake up screaming and die slowly. Falls into water are safe.
 - **In-game menu (F1):** every setting explained in plain words, named saves, ready-made setups
   (Realistic, Cinematic, Brutal), and an optional tool to swap settings with friends.
 

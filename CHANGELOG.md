@@ -1,5 +1,21 @@
 # Changelog
 
+## 7.3
+- Fall damage (World tab > Falls): someone pushed, punched, shot or thrown off a height is hurt
+  by the fall, the higher the worse. Bones break from 3 m: a leg that gives way (no running), an
+  arm held to the body (no gun, no fighting), or they never get up while you are near. From 6 m
+  they lie there crying, then pass out; from 10 m they are out cold at once. Some wake up
+  screaming, pass out again and die slowly; from 25 m most never wake up. Nobody dies on impact,
+  and falls into water are safe. Every height and chance can be changed.
+- Main > Test: "Fall 5 m", "Fall 8 m", "Fall 12 m" and "Fall 25 m" lift the person you aim at
+  and drop them (try it in the open).
+- Main > Stats: falls that hurt someone, and broken bones.
+- Presets: Realistic hurts from lower falls, Cinematic from higher ones, Brutal has more
+  screaming wake-ups and more people who never get up.
+- Fixed: knocked-out and downed people could spin round on the ground. The pushes that raise
+  their arms, make them seize, reach out or crawl can't grow too strong anymore, and they ease
+  off as soon as a body starts to turn.
+
 ## 7.2
 - New standard settings: brutal and long-living, dramatic deaths, long fist fights, pain sounds
   often (one "Cry gap" setting paces everyone), light blood on the ground.
