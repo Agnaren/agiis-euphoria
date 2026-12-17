@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.3 (agiis_euphoria.luau) for GTA VI 1.0.2.1 under VISE 0.5.x
+-- Agii's Euphoria v7.3.1 (agiis_euphoria.luau) for GTA VI 1.0.2.1 under VISE 0.5.x
 -- Made by Agnar, with help from Claude Opus 5.5
 --
 -- People react to gunshots, fists, bats, knives and cars the way hurt people do, and more of
@@ -17,6 +17,9 @@
 --   Blood:  wounds bleed, drip on the ground as people move, and people bleed out.
 --   Cars:   what happens to someone you hit depends on how fast you were going.
 --
+-- v7.3.1: the menu always uses the game's look. The "Menu drawing: Overlay" choice is gone: it
+--       drew the menu as a white screen and stayed on screen after switching back to Game.
+-- v7.3: fall damage (World tab > Falls), fall tests and stats; downed people no longer spin round.
 -- v7.2: a new standard: brutal and long-living, dramatic deaths, long fist fights, pain sounds
 --       often (the Cry gap paces everyone), light blood on the ground, heavy bodies that don't
 --       slide (weight 0.85, grip 2.3 in every preset); knocked-out arms rise whole and slowly,
@@ -46,10 +49,10 @@
 --         Ctrl+Shift+T  test on the person at your crosshair (pick the test on the menu's first tab)
 -- Settings file: scripts\.data\agiis_euphoria.json (in the game folder).   Log: vise.log, "agiis_euphoria:".
 -- Menu flicker: VISE ticks scripts at most tick_hz times a second (vise.ini). Above that frame
--- rate some frames get no menu: tick_hz = 240 fixes it, or pick Menu drawing: Overlay.
+-- rate some frames get no menu: tick_hz = 240 fixes it.
 
 local TAG = "agiis_euphoria: "
-local VERSION = "7.3"
+local VERSION = "7.3.1"
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
 end
@@ -233,7 +236,7 @@ local DEFAULTS = {
 	enabled = true,
 	menu_vk = 0x70, -- F1 (a Windows virtual-key code)
 	menu_pause = true, -- the world stops while the menu is open
-	menu_draw = 1, -- 1: game sprites (looks like the game), 2: VISE overlay (never flickers)
+	menu_draw = 1, -- not used since v7.3.1 (the menu always uses game sprites); kept so older settings load
 	menu_pictures = false, -- the game's own pictures (palms, row bar); off: drawn ones, steadier
 	log_hits = false,
 	test_kind = 1,
@@ -6983,7 +6986,6 @@ M.MORE = {
 	head_survive = "With this on, a headshot doesn't always kill. Some people live a while: they stand dazed holding their head, stumble off, seize or lie there crying. The Guns tab sets how deadly each gun's headshots are.",
 	ko_fist_min = "A knockout takes between this many and Punches max head punches (body punches count a little). Fewer means short fights; more means long brawls.",
 	log_hits = "Writes each hit (body part, damage, what happened) into vise.log in the game folder. Turn it on when something looks wrong and send the log with your report.",
-	menu_draw = "Game draws the menu with the game's own pieces, like its Settings page. If the menu flickers or parts go missing, pick Overlay: plainer, but always steady.",
 	menu_pause = "The world slows almost to a stop while the menu (or a box from it) is open, so nobody dies or runs off while you change things. It goes back to normal when you close it.",
 	nearby_on = "The mod watches everyone near you (up to 45 m) before you shoot, so they already have their hidden health and the very first shot gets a full reaction. Off: only people you aim at or hit are watched.",
 	ot_bleed = "Other guns: how much its wounds bleed: higher means faster bleeding, more drops on the ground, and bleeding out sooner.",
@@ -7036,7 +7038,6 @@ M.next_info = 0.0
 M.was_enabled = cfg.enabled
 M.announced = false
 M.peak = 0
-M.draw_applied = -1
 M.pictures_applied = nil :: boolean?
 M.orig_texture_set = nil :: any
 -- never read while picking a key: mouse buttons 1-3, Shift, Ctrl, Alt, Windows keys
@@ -7459,7 +7460,6 @@ local TABS: { { any } } = {
 		Tg("enabled", "Mod on", "Turns the whole mod on or off. Ctrl+Shift+R does the same.\n**On:** the mod works.\n**Off:** the normal game."),
 		key_spec,
 		Tg("menu_pause", "Pause in menu", "Stops the world while this menu is open.\n**On:** nothing happens behind it.\n**Off:** the game runs on."),
-		Ch("menu_draw", "Menu drawing", { "Game", "Overlay" }, nil, "How this menu is drawn.\n**Game:** like the game's own menus.\n**Overlay:** plain, never flickers."),
 		Tg("menu_pictures", "Game pictures", "Uses the game's own pictures in this menu.\n**On:** the game's look.\n**Off:** simple ones, steadier."),
 		Hd("Test"),
 		Ch("test_kind", "Test", Lab.TESTS, nil, "A reaction to try. Pick one, aim at someone, then press Run test (or Ctrl+Shift+T)."),
@@ -8182,16 +8182,13 @@ function M.patch_parts()
 	end
 end
 
--- The page's look: game pictures or drawn stand-ins, game sprites or the VISE overlay.
+-- The page's look: game pictures or drawn stand-ins. (Always game sprites: VISE's overlay drew
+-- the page as a white screen, so the Overlay choice was removed in v7.3.1.)
 function M.apply_look()
 	if UI == nil then
 		return
 	end
 	local draw = UI.draw
-	if cfg.menu_draw ~= M.draw_applied and type(draw) == "table" and type(draw.use) == "function" then
-		M.draw_applied = cfg.menu_draw
-		pcall(draw.use, if cfg.menu_draw == 2 then "overlay" else nil)
-	end
 	local want = cfg.menu_pictures == true
 	if want ~= M.pictures_applied and type(draw) == "table" and type(draw.hooks) == "table" then
 		if M.pictures_applied == nil then

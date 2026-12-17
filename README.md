@@ -10,7 +10,7 @@ fights last long and end in knockouts and concussions.
 
 ## Download
 
-Get **Agiis-Euphoria-v7.3.zip** from the [Releases](../../releases/latest) page.
+Get **Agiis-Euphoria-v7.3.1.zip** from the [Releases](../../releases/latest) page.
 
 ## What it does
 

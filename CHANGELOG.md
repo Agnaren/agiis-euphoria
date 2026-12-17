@@ -1,5 +1,10 @@
 # Changelog
 
+## 7.3.1
+- Fixed: Main > "Menu drawing: Overlay" drew the menu as a white screen with invisible text,
+  and the white screen stayed after switching back to Game. The choice is gone: the menu always
+  uses the game's look. If the menu flickers, set `tick_hz = 240` in VISE's `vise.ini`.
+
 ## 7.3
 - Fall damage (World tab > Falls): someone pushed, punched, shot or thrown off a height is hurt
   by the fall, the higher the worse. Bones break from 3 m: a leg that gives way (no running), an
