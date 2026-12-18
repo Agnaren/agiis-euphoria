@@ -1173,11 +1173,8 @@ end
 -- Puts a ped into a natural-motion ragdoll; returns whether the game accepted it.
 function N.ragdoll(h: string, kind: number, min_ms: number, max_ms: number, preset: number?): boolean
 	local t = S.tracked[h]
-	if t ~= nil then
-		if t.rag_lock then
-			F.unlock(t)
-		end
-		t.rag_until = S.now + max_ms / 1000
+	if t ~= nil and t.rag_lock then
+		F.unlock(t)
 	end
 	local req = buffer.create(128)
 	buffer.writeu32(req, 0x00, kind)
@@ -1187,7 +1184,13 @@ function N.ragdoll(h: string, kind: number, min_ms: number, max_ms: number, pres
 		buffer.writeu32(req, 0x0C, preset)
 	end
 	local ok, accepted = call("PED::_REQUEST_RAGDOLL_FOR_PED", "h,buf->b", h, req)
-	return ok and accepted == true
+	if ok and accepted == true then
+		if t ~= nil then
+			t.rag_until = S.now + max_ms / 1000
+		end
+		return true
+	end
+	return false
 end
 
 -- Pushes a ped (force at its centre of mass, world direction). Slot 4 is a dead legacy cell.
@@ -1386,7 +1389,9 @@ function P.queue(h: string, fx: number, fy: number, fz: number, max_h: number, m
 	for _, p in S.pushes do
 		if p.handle == h then
 			p.sn = p.sn or sn
-			if has_force then
+			if p.sn then
+				p.fx, p.fy, p.fz, p.pushed = 0, 0, 0, true
+			elseif has_force then
 				p.fx, p.fy, p.fz = fx, fy, fz
 				p.pushed = false
 				p.wait_until = S.now + K.RAGDOLL_WAIT_S
@@ -1424,16 +1429,20 @@ end
 
 function P.clamp(p: { [string]: any })
 	local vx, vy, vz = N.velocity(p.handle)
+	if vx ~= vx or vy ~= vy or vz ~= vz then
+		return
+	end
 	local hs = math.sqrt(vx * vx + vy * vy)
 	if p.sn then
 		p.pk = math.max(p.pk or 0, hs) -- for the log: how fast it would have gone
 	end
-	if hs <= p.max_h and vz <= p.max_up then
+	local cap_h = math.max(0, p.max_h)
+	if hs <= cap_h and vz <= p.max_up then
 		return
 	end
 	local nvx, nvy, nvz = vx, vy, vz
-	if hs > p.max_h then
-		local s = p.max_h / hs
+	if hs > 0 and hs > cap_h then
+		local s = cap_h / hs
 		nvx, nvy = vx * s, vy * s
 	end
 	if nvz > p.max_up then
@@ -1526,7 +1535,7 @@ function P.update()
 		local p = S.pushes[i]
 		local keep = N.exists(p.handle) and not thrown(p.handle)
 		if keep then
-			if not p.pushed then
+			if not p.pushed and not p.sn then
 				local rag = N.is_ragdoll(p.handle)
 				if rag or S.now >= p.wait_until then
 					p.pushed = true
@@ -1578,7 +1587,7 @@ function T.measure(t: { [string]: any })
 		return
 	end
 	local ht = N.hag(t.handle)
-	if ht ~= nil and ht > 0 then
+	if ht ~= nil and ht >= 0.4 and ht <= 1.6 and not t.fall_air then
 		t.stand_h = ht
 	end
 end
@@ -2043,10 +2052,14 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 		return false
 	end
 	S.revived[h] = S.now
-	local mx = N.max_health(h) or 200
+	local base = if t ~= nil and (t.base_max or 0) > 0 then t.base_max else (N.max_health(h) or 200)
+	if t == nil and base > 1000 then
+		base = 200
+	end
 	call("PED::RESURRECT_PED", "h->", h)
 	call("PED::REVIVE_INJURED_PED", "h->", h)
-	N.set_health(h, math.clamp(mx, 100, 400))
+	N.set_max_health(h, math.max(base, 100))
+	N.set_health(h, math.clamp(base, 100, 400))
 	if N.is_dead(h) or (N.health(h) or 0) <= 0 then
 		T.revive_fails += 1
 		if T.revive_fails >= 3 and T.revive_works == nil then
@@ -2060,6 +2073,9 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 		log("revive catch: works (people the game killed outright can live on)")
 	end
 	-- watched again from the start, alive, lying where they fell
+	if t ~= nil and t.gmod then
+		Wp.set_mod(h, 1.0)
+	end
 	if t ~= nil and S.tracked[h] == t then
 		T.forget(t, false)
 	end
@@ -2182,12 +2198,6 @@ function H.read(t: { [string]: any }, raw: number): { [string]: any }
 	hit.takedown = hit.melee and raw >= K.TAKEDOWN
 	hit.wm = Wp.mult(hit.gun)
 	hit.sn = cfg.sn_on and hit.gun == 5 -- a sniper (Guns > Sniper)
-	if hit.by_player then
-		t.by_player = true
-		if hit.zone == "head" and hit.cls == "gun" then
-			t.head_kill = true -- if they die of it, a head kill
-		end
-	end
 	return hit
 end
 
@@ -3145,7 +3155,7 @@ function W.pick_style(): string
 	}, "drop")
 end
 
-function W.begin_style(t: { [string]: any }, style: string)
+function W.begin_style(t: { [string]: any }, style: string, end_in: number?)
 	local h = t.handle
 	t.style = style
 	t.phase = "main"
@@ -3153,12 +3163,12 @@ function W.begin_style(t: { [string]: any }, style: string)
 	t.need_task = false
 	if style == "shock" then
 		local dur = rand_range(cfg.shock_min_s, cfg.shock_max_s) * t.mult
-		t.dying_end = S.now + dur
+		t.dying_end = if end_in ~= nil then math.max(S.now + 0.5, end_in) else S.now + dur
 		t.switch_at = -1
 		t.phase = "touch"
-		t.phase_end = S.now + dur * rand_range(0.25, 0.4)
+		t.phase_end = S.now + (t.dying_end - S.now) * rand_range(0.25, 0.4)
 		t.look_hand = cfg.hand_on_wound and chance(cfg.look_hand_chance)
-		if rand() < cfg.shock_steps_chance then
+		if end_in == nil and rand() < cfg.shock_steps_chance then
 			-- frozen for a while, then a few steps before they go
 			t.switch_at = S.now + dur * rand_range(0.55, 0.75)
 			t.dying_end = S.now + dur + rand_range(1.0, 2.5)
@@ -3171,11 +3181,13 @@ function W.begin_style(t: { [string]: any }, style: string)
 		t.next_sound = S.now + rand_range(0.6, 1.4)
 		S.stats.frozen += 1
 	elseif style == "stagger" then
-		t.dying_end = S.now + rand_range(cfg.stagger_min_s, cfg.stagger_max_s) * t.mult
+		t.dying_end = if end_in ~= nil then math.max(S.now + 0.5, end_in)
+			else S.now + rand_range(cfg.stagger_min_s, cfg.stagger_max_s) * t.mult
 		t.next_lurch = S.now + cfg.lurch_gap_s * rand_range(1.5, 2.5)
 		W.stagger_away(t)
 	elseif style == "reel" then
-		t.dying_end = S.now + rand_range(cfg.reel_min_s, cfg.reel_max_s) * t.mult
+		t.dying_end = if end_in ~= nil then math.max(S.now + 0.5, end_in)
+			else S.now + rand_range(cfg.reel_min_s, cfg.reel_max_s) * t.mult
 		t.next_lurch = S.now -- first lurch right away
 		call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", h, 10.0, 10)
 		call("PED::SET_PED_MOVE_RATE_OVERRIDE", "h,f32->", h, 0.8)
@@ -3186,6 +3198,10 @@ function W.begin_style(t: { [string]: any }, style: string)
 		call("PED::SET_PED_MOVE_RATE_OVERRIDE", "h,f32->", h, math.clamp(cfg.stagger_speed * t.mult * 1.15, 0.2, 1.2))
 	elseif style == "wall" then
 		W.slump_back(t)
+	end
+	if end_in ~= nil and style ~= "car" then
+		t.dying_end = math.max(S.now + 0.5, end_in)
+		t.switch_at = -1
 	end
 	S.stats[style] += 1
 	S.last_event = style
@@ -3232,11 +3248,7 @@ function W.start_dying(t: { [string]: any }, bone: number?, style_in: string?, e
 		W.begin_style(t, "car")
 		return
 	end
-	W.begin_style(t, style)
-	if end_in ~= nil then
-		t.dying_end = math.max(S.now + 0.5, end_in)
-		t.switch_at = -1
-	end
+	W.begin_style(t, style, end_in)
 end
 
 function W.start_lean(t: { [string]: any })
@@ -3701,13 +3713,21 @@ function Fx.tick(t: { [string]: any })
 		if okh then
 			local z1 = Fx.lift(t, K.L_HAND, hx, hy, hz + 0.06, 1.0)
 			local z2 = Fx.lift(t, K.R_HAND, hx, hy, hz + 0.06, 1.0)
-			Fx.calibrate(t, (z1 + z2) / 2, math.min(z1, z2) < hz - 0.05)
+			if z1 ~= 0 and z2 ~= 0 then
+				Fx.calibrate(t, (z1 + z2) / 2, math.min(z1, z2) < hz - 0.05)
+			elseif z1 ~= 0 then
+				Fx.calibrate(t, z1, z1 < hz - 0.05)
+			elseif z2 ~= 0 then
+				Fx.calibrate(t, z2, z2 < hz - 0.05)
+			end
 		end
 	elseif kind == "reach" then
 		-- one hand up and towards you
 		local dx, dy = normalize(S.px - cx, S.py - cy)
 		local z = Fx.lift(t, t.fx_arm, cx + dx * 0.3, cy + dy * 0.3, cz + 0.38, 1.0)
-		Fx.calibrate(t, z, z < cz + 0.2)
+		if z ~= 0 then
+			Fx.calibrate(t, z, z < cz + 0.2)
+		end
 	elseif kind == "seize" then
 		Fx.seize(t, cx, cy, cz)
 	elseif kind == "sit" then
@@ -4041,7 +4061,9 @@ function B.face(t: { [string]: any }, step: number, cap: number)
 	if not cfg.blood_on or not cfg.face_blood then
 		return
 	end
-	t.face = math.min(cap, t.face + step)
+	if t.face < cap then
+		t.face = math.min(cap, t.face + step)
+	end
 	if t.face - t.face_shown >= 0.12 then
 		t.face_shown = t.face
 		B.pack(t.handle, cfg.pack_face, t.face * cfg.blood_amount)
@@ -4191,7 +4213,7 @@ function B.bleed(t: { [string]: any }, dtw: number)
 		return
 	end
 	-- people who will live keep a little
-	local floor = if t.live then t.buffer + math.max(2, math.floor(realmax * 0.05)) else 1
+	local floor = if t.live then t.buffer + math.max(2, math.floor(realmax * 0.05)) else t.buffer
 	n = math.min(n, hp - floor)
 	if n <= 0 then
 		return
@@ -4424,7 +4446,7 @@ function F.on_hit(t: { [string]: any }, hit: { [string]: any }, lethal: boolean)
 	F.tire(t, if head then 0.05 else 0.09)
 	F.feel(t, head)
 	F.disarm(t, hit, head)
-	if cls == "fist" and not head and hit.zone ~= "arm" and hit.zone ~= "leg" and F.gut(t) then
+	if not lethal and cls == "fist" and not head and hit.zone ~= "arm" and hit.zone ~= "leg" and F.gut(t) then
 		return true
 	end
 	if lethal then
@@ -4578,7 +4600,7 @@ function Car.tick(t: { [string]: any })
 		t.seen_t = S.now
 		W.set_real(t, math.clamp((t.car_real or 0) / math.max(1, T.real_max(t)), 0.3, 1.0))
 		if cfg.wounded_walk then
-			N.injured_walk(h, true, 0.5)
+			N.injured_walk(h, true, math.max(t.limp or 0, 0.5))
 		end
 		S.last_event = string.format("knocked over by a car, %.0f km/h", k)
 	end
@@ -5007,17 +5029,21 @@ function U.rocked_hit(t: { [string]: any }, hit: { [string]: any }, hp: number)
 	if hit.cls == "fist" or hit.cls == "blunt" then
 		t.punches += 1
 		t.last_punch = S.now
-		if lethal and hit.cls == "blunt" then
+		if (lethal or hit.takedown) and hit.cls == "blunt" then
 			W.collapse(t, 0.5, "rocked: beaten to death")
 			return
 		end
 		F.ko_points(t, hit, 1.8) -- rocked: out sooner
 		F.tire(t, 0.06)
-		if hit.takedown or lethal or (cfg.ko_on and head and (t.ko_frac >= 1 or chance(0.35))) then
+		if hit.takedown or (lethal and cfg.ko_on and cfg.fist_ko) or (not lethal and cfg.ko_on and head and (t.ko_frac >= 1 or chance(0.35))) then
 			t.ko_pending = false
 			t.hard_fall = cfg.hard_fall and F.facing(t)
 			W.start_ko(t, if hit.cls == "blunt" then "bat" else "fist", "rocked, then knocked out")
 			F.ko_fx()
+			return
+		end
+		if lethal then
+			W.start_dying(t, hit.bone)
 			return
 		end
 		if chance(0.25) then
@@ -5430,6 +5456,7 @@ function Fl.landed(t: { [string]: any }, st: string, el: number)
 	end
 	local what = ""
 	if st == "downed" or st == "ko" then
+		t.grace_until = math.max(t.grace_until, S.now + 0.6)
 		N.sound(h, "scream")
 		what = "while down"
 		if m >= severe then
@@ -5481,6 +5508,7 @@ function Fl.hit_ground(t: { [string]: any }, m: number): string
 		return Fl.broken(t, string.format("fell %.0f m", m))
 	end
 	-- bruised: sore, a limp, up again
+	t.grace_until = math.max(t.grace_until, S.now + 0.6)
 	N.voice(t, "hit", 0.5)
 	t.limp = math.max(t.limp, 0.5)
 	if cfg.wounded_walk then
@@ -5538,10 +5566,21 @@ function Fl.broken(t: { [string]: any }, why: string): string
 		S.last_event = why .. ": can't get up"
 		return "broken bones, can't get up"
 	end
+	local was_live = t.live
+	local keep_hurt = not was_live or t.wounds > 0 or t.bleed_fast + t.bleed_slow > 0
+	local prev_hp = N.health(h)
 	t.fought_back = true
 	t.wounds = math.max(t.wounds, 1) -- groaning, watched longer
 	if chance(0.65) then
 		W.recover(t, why .. ": broken leg")
+		if keep_hurt then
+			t.live = was_live
+			local cur_hp = N.health(h)
+			if prev_hp ~= nil and cur_hp ~= nil and cur_hp > prev_hp then
+				N.set_health(h, prev_hp)
+				t.last_hp = prev_hp
+			end
+		end
 		t.broken = "leg"
 		t.leg_next = S.now + rand_range(2.0, 5.0)
 		t.slow_w = math.min(t.slow_w, 0.65)
@@ -5549,10 +5588,19 @@ function Fl.broken(t: { [string]: any }, why: string): string
 		return "broken leg"
 	end
 	W.recover(t, why .. ": broken arm")
+	if keep_hurt then
+		t.live = was_live
+		local cur_hp = N.health(h)
+		if prev_hp ~= nil and cur_hp ~= nil and cur_hp > prev_hp then
+			N.set_health(h, prev_hp)
+			t.last_hp = prev_hp
+		end
+	end
 	t.broken = "arm"
 	local right = rand() < 0.5
 	t.wound_tag = if right then K.R_UPPERARM else K.L_UPPERARM
 	t.wound_arm = if right then K.IK_LEFT else K.IK_RIGHT
+	call("PED::SET_PED_CAN_ARM_IK", "h,b->", h, true)
 	call("WEAPON::MAKE_PED_DROP_WEAPON", "h,b,i32,b,b->h", h, false, 0, false, false)
 	return "broken arm"
 end
@@ -5675,9 +5723,9 @@ function W.slump_back(t: { [string]: any })
 	t.sn_cap = 0 -- this push is wanted
 	P.release(h)
 	local ok, x, y = N.coords(h)
-	local f = 1.0 + (if ok then (x - t.st_x) * t.st_nx + (y - t.st_y) * t.st_ny else 1) * 0.8
+	local f = math.clamp(1.0 + (if ok then (x - t.st_x) * t.st_nx + (y - t.st_y) * t.st_ny else 1) * 0.8, 0.5, 2.5)
 	N.ragdoll(h, K.SCRIPT, 800, 1200, K.NM_DEFAULT)
-	P.queue(h, -t.st_nx * f, -t.st_ny * f, 0, math.min(2.0, f), 0.2, 1.4)
+	P.queue(h, -t.st_nx * f, -t.st_ny * f, 0, math.clamp(f, 0.5, 2.0), 0.2, 1.4)
 	N.sound(h, "gasp")
 end
 
@@ -5880,7 +5928,7 @@ function F.near(t: { [string]: any }, flags: number, r: number, dx: number?,
 		local ux, uy = rotate(fx, fy, if fan ~= nil then fan[i] else i * math.pi / 4)
 		local hit, hx, hy, _, nx, ny, nz = F.ray(h, x, y, z + 0.2, x + ux * r, y + uy * r, z + 0.2, flags)
 		local d = (hx - x) ^ 2 + (hy - y) ^ 2
-		if hit and math.abs(nz) < 0.6 and d < best then
+		if hit and math.abs(nz) < 0.6 and ux * nx + uy * ny < 0 and d < best then
 			best, bx, by = d, hx, hy
 			bnx, bny = normalize(nx, ny)
 		end
@@ -6513,7 +6561,8 @@ function U.daze_hit(t: { [string]: any }, hit: { [string]: any }, hp: number)
 	local lethal = hp - t.buffer <= 0
 	B.on_hit(t, hit)
 	if hit.cls == "car" and cfg.car_on then
-		Car.start(t, lethal)
+		T.release(t)
+		Car.start(t, lethal or t.fatal)
 		return
 	end
 	if hit.cls == "fist" or hit.cls == "blunt" then
@@ -6522,8 +6571,12 @@ function U.daze_hit(t: { [string]: any }, hit: { [string]: any }, hp: number)
 			return
 		end
 		F.ko_points(t, hit, 1.6) -- already concussed: goes out sooner
-		if lethal or (cfg.ko_on and t.ko_frac >= 1) then
+		if (lethal and cfg.ko_on and cfg.fist_ko) or (not lethal and cfg.ko_on and t.ko_frac >= 1) then
 			W.start_ko(t, if hit.cls == "blunt" then "bat" else "fist", "concussed: knocked out", t.fatal)
+			return
+		end
+		if lethal then
+			W.start_dying(t, hit.bone)
 			return
 		end
 		if chance(cfg.daze_fall * 1.5) then
@@ -7069,7 +7122,7 @@ function U.ped(t: { [string]: any })
 			drop = 0
 		end
 	end
-	if st ~= "car" and drop > (if st == "watch" then 0 else 1) and S.now >= t.grace_until then
+	if st ~= "car" and drop > (if st == "watch" then 0 elseif st == "downed" or st == "ko" then 2 else 1) and S.now >= t.grace_until then
 		local hit = H.read(t, drop)
 		-- people on the ground or out cold: bleeding moves health a little, only real hits count
 		local counts = true
@@ -7077,6 +7130,12 @@ function U.ped(t: { [string]: any })
 			counts = drop > 2 and (hit.by_player or hit.melee or hit.cls == "car" or drop >= 20)
 		end
 		if counts then
+			if hit.by_player then
+				t.by_player = true
+				if hit.zone == "head" and hit.cls == "gun" then
+					t.head_kill = true -- if they die of it, a head kill
+				end
+			end
 			hp = H.scale(t, hit, hp)
 			t.last_hp = hp
 			t.seen_t = S.now
