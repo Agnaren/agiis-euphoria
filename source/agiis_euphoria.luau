@@ -7808,6 +7808,7 @@ M.MORE = {
 } :: { [string]: string }
 --@END@
 M.capturing = false
+M.in_kb = false
 M.capture_armed = false -- every key let go since the change started
 M.capture_until = 0.0
 M.key_was_down = false
@@ -7820,6 +7821,7 @@ M.announced = false
 M.peak = 0
 M.pictures_applied = nil :: boolean?
 M.orig_texture_set = nil :: any
+M.orig_parts = {} :: { [string]: any }
 -- never read while picking a key: mouse buttons 1-3, Shift, Ctrl, Alt, Windows keys
 M.SKIP_VK = set_of({ 0x01, 0x02, 0x03, 0x04, 0x07, 0x10, 0x11, 0x12, 0x5B, 0x5C, 0x5D, 0xA0, 0xA1, 0xA2, 0xA3,
 	0xA4, 0xA5, 0xFF })
@@ -8181,8 +8183,10 @@ function M.ask_name()
 		return
 	end
 	M.close_page()
+	M.in_kb = true
 	local kb = UI.keyboard({ title = "Name this save", value = "", max = 20,
 		on_done = function(text: string)
+			M.in_kb = false
 			M.sub = nil
 			M.queue(function()
 				Sv.save(text)
@@ -8190,8 +8194,11 @@ function M.ask_name()
 			end)
 		end,
 		on_cancel = function()
+			M.in_kb = false
 			M.sub = nil
-			M.queue(M.open_page)
+			if not M.no_reopen then
+				M.queue(M.open_page)
+			end
 		end })
 	M.sub = kb
 	kb:open()
@@ -8765,16 +8772,18 @@ end
 
 -- a save added or deleted: the Save tab's rows again
 function M.rows_changed()
-	if M.page == nil or M.save_tab == 0 then
+	if M.save_tab == 0 then
 		return
 	end
 	local specs = M.save_specs()
 	M.specs[M.save_tab] = specs
-	local list = M.page.tabs[M.save_tab].list
-	if list ~= nil then
-		list:set_rows(M.make_rows(specs))
+	if M.page ~= nil then
+		local list = M.page.tabs[M.save_tab].list
+		if list ~= nil then
+			list:set_rows(M.make_rows(specs))
+		end
+		M.bind_all()
 	end
-	M.bind_all()
 end
 
 function M.sync_rows()
@@ -8835,6 +8844,9 @@ function M.patch_parts()
 		local orig = parts[name]
 		if type(orig) ~= "function" then
 			return
+		end
+		if M.orig_parts[name] == nil then
+			M.orig_parts[name] = orig
 		end
 		local broken = false
 		parts[name] = function(...)
@@ -9028,6 +9040,15 @@ function M.update_pause()
 	end
 end
 
+for i, tab in TABS do
+	if tab[1] == "Save" then
+		M.save_tab = i
+	end
+end
+for i, tab in TABS do
+	M.specs[i] = if i == M.save_tab then M.save_specs() else tab[2]
+end
+
 if UI ~= nil then
 	M.patch_parts()
 	M.apply_density()
@@ -9035,14 +9056,7 @@ if UI ~= nil then
 	local ok, err = pcall(function()
 		local tabs = {}
 		for i, tab in TABS do
-			if tab[1] == "Save" then
-				M.save_tab = i
-			end
-		end
-		for i, tab in TABS do
-			local specs = if i == M.save_tab then M.save_specs() else tab[2]
-			M.specs[i] = specs
-			table.insert(tabs, { name = tab[1], rows = M.make_rows(specs) })
+			table.insert(tabs, { name = tab[1], rows = M.make_rows(M.specs[i]) })
 		end
 		M.page = UI.page({
 			title = "Euphoria",
@@ -9570,6 +9584,8 @@ vise.on_tick(function(dt)
 	if M.capturing then
 		M.update_capture()
 		M.key_was_down = true
+	elseif M.in_kb then
+		M.key_was_down = cfg.menu_vk > 0 and key_is_down(cfg.menu_vk)
 	else
 		local key_down = cfg.menu_vk > 0 and key_is_down(cfg.menu_vk)
 		if key_down and not M.key_was_down then
@@ -9582,13 +9598,15 @@ vise.on_tick(function(dt)
 		log_once("pad_open", "pad buttons failed: " .. tostring(errpd))
 	end
 
-	if vise.input.just_pressed("R") and vise.input.is_down("CTRL") and vise.input.is_down("SHIFT") then
-		cfg.enabled = not cfg.enabled
-		pending_save = true
-		note(if cfg.enabled then "Agii's Euphoria on" else "Agii's Euphoria off")
-	end
-	if vise.input.just_pressed("T") and vise.input.is_down("CTRL") and vise.input.is_down("SHIFT") then
-		S.test_requested = true
+	if not M.capturing and not M.in_kb then
+		if vise.input.just_pressed("R") and vise.input.is_down("CTRL") and vise.input.is_down("SHIFT") then
+			cfg.enabled = not cfg.enabled
+			pending_save = true
+			note(if cfg.enabled then "Agii's Euphoria on" else "Agii's Euphoria off")
+		end
+		if vise.input.just_pressed("T") and vise.input.is_down("CTRL") and vise.input.is_down("SHIFT") then
+			S.test_requested = true
+		end
 	end
 
 	if natives then
@@ -9688,8 +9706,24 @@ vise.on_unload(function()
 		M.paused = false
 		call("MISC::SET_TIME_SCALE", "f32->", 1.0)
 	end
-	if UI ~= nil and M.page ~= nil then
-		pcall(UI.close_all)
+	if UI ~= nil then
+		if M.sub ~= nil then
+			M.no_reopen = true
+			pcall(UI.unfocus, M.sub)
+			M.no_reopen = false
+			M.sub = nil
+		end
+		if M.page ~= nil then
+			pcall(UI.unfocus, M.page)
+		end
+		if type(UI.parts) == "table" then
+			for name, orig in M.orig_parts do
+				UI.parts[name] = orig
+			end
+		end
+		if M.pictures_applied ~= nil and type(UI.draw) == "table" and type(UI.draw.hooks) == "table" then
+			UI.draw.hooks.texture_set = M.orig_texture_set
+		end
 	end
 	if pending_save then
 		save_settings()
@@ -9712,13 +9746,23 @@ vise.ui.on_hud(function()
 	if text == nil then
 		return
 	end
-	local vw, vh = vise.ui.viewport_size()
-	local tw, th = vise.ui.measure_text(text)
+	local okv, va, vb = pcall(vise.ui.viewport_size)
+	if not okv then
+		return
+	end
+	local vw: number?, vh: number? = nil, nil
+	if type(va) == "number" and type(vb) == "number" then
+		vw, vh = va, vb
+	elseif type(va) == "table" then
+		vw = tonumber(va.w or va.width or va.x or va[1])
+		vh = tonumber(va.h or va.height or va.y or va[2])
+	end
 	if type(vw) ~= "number" or type(vh) ~= "number" then
 		return
 	end
-	tw = if type(tw) == "number" then tw else #text * 7
-	th = if type(th) == "number" then th else 16
+	local okm, tw, th = pcall(vise.ui.measure_text, text)
+	tw = if okm and type(tw) == "number" then tw else #text * 7
+	th = if okm and type(th) == "number" then th else 16
 	local x = (vw - tw) / 2
 	local y = vh * 0.18
 	vise.ui.draw_rect(x - 18, y - 10, tw + 36, th + 20, 0.04, 0.04, 0.07, 0.88, 6.0)
