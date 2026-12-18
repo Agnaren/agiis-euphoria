@@ -1649,6 +1649,9 @@ function T.forget(t: { [string]: any }, restore: boolean)
 		if t.gmod then
 			Wp.set_mod(h, 1.0)
 		end
+		if t.unprot and (t.orig_no_dmg or (t.orig_proofs or 0) ~= 0) then
+			Rl.restore(t)
+		end
 		T.release(t)
 		if t.wounds > 0 and cfg.wounded_walk then
 			N.injured_walk(h, true, 0.6) -- still hurt, still limping
@@ -3047,7 +3050,11 @@ function W.start_ko(t: { [string]: any }, cause: string, why: string, dies: bool
 		t.drunk = false
 		N.drunk(h, false, 0)
 	end
-	W.set_real(t, 0.25)
+	if t.ko_dies then
+		W.hold(t)
+	else
+		W.set_real(t, 0.25)
+	end
 	W.take_control(h)
 	if cfg.downed_drop_gun then
 		call("WEAPON::MAKE_PED_DROP_WEAPON", "h,b,i32,b,b->h", h, false, 0, false, false)
@@ -6015,6 +6022,22 @@ function Rl.ally(h: string): boolean
 	return ok and m == true
 end
 
+function Rl.restore(t: { [string]: any })
+	local h = t.handle
+	if not t.unprot or not N.exists(h) or N.is_dead(h) then
+		return
+	end
+	if t.orig_no_dmg then
+		call("ENTITY::SET_ENTITY_CAN_BE_DAMAGED", "h,b->", h, false)
+	end
+	if (t.orig_proofs or 0) ~= 0 then
+		call("ENTITY::SET_ENTITY_PROOFS", "h,i32,b->", h, to_i32(t.orig_proofs), false)
+	end
+	t.unprot = false
+	t.orig_no_dmg = false
+	t.orig_proofs = 0
+end
+
 -- your relationship group (asked again every 5 s)
 function Rl.my_rel(): number
 	if S.player ~= nil and S.now >= Rl.rel_t then
@@ -6055,11 +6078,13 @@ function Rl.unprotect(t: { [string]: any }, hp: number, fresh: boolean)
 	local what = {}
 	local okd, can = call("ENTITY::GET_ENTITY_CAN_BE_DAMAGED", "h->b", h)
 	if okd and can == false then
+		t.orig_no_dmg = true
 		call("ENTITY::SET_ENTITY_CAN_BE_DAMAGED", "h,b->", h, true)
 		table.insert(what, "could not be damaged")
 	end
 	local okp, mask = call("ENTITY::GET_ENTITY_PROOFS", "h->u32", h)
 	if okp and type(mask) == "number" and mask ~= 0 then
+		t.orig_proofs = bit32.bor(t.orig_proofs or 0, mask)
 		call("ENTITY::SET_ENTITY_PROOFS", "h,i32,b->", h, 0, false)
 		table.insert(what, "proof against " .. Rl.proof_text(mask))
 	end
@@ -7817,6 +7842,7 @@ M.paused = false
 M.next_pause = 0.0
 M.next_info = 0.0
 M.was_enabled = cfg.enabled
+M.was_kill_anyone = cfg.kill_anyone
 M.announced = false
 M.peak = 0
 M.pictures_applied = nil :: boolean?
@@ -9662,6 +9688,12 @@ vise.on_tick(function(dt)
 		end
 	end
 
+	if M.was_kill_anyone and not cfg.kill_anyone then
+		for _, t in S.tracked do
+			Rl.restore(t)
+		end
+	end
+	M.was_kill_anyone = cfg.kill_anyone
 	if M.was_enabled and not cfg.enabled then
 		release_all()
 	end
