@@ -740,10 +740,13 @@ local function save_settings()
 	-- the first time: one old value makes room (the file may hold 256 already), the rest go after
 	local first = vise.storage.get("cfg") == nil
 	local freed: string? = nil
+	local freed_val: any = nil
 	if first then
 		for _, k in KEY_ORDER do
-			if vise.storage.get(k) ~= nil then
+			local v = vise.storage.get(k)
+			if v ~= nil then
 				freed = k
+				freed_val = v
 				pcall(vise.storage.remove, k)
 				break
 			end
@@ -751,8 +754,11 @@ local function save_settings()
 	end
 	local ok = pcall(vise.storage.set, "cfg", s)
 	if not ok or vise.storage.get("cfg") ~= s then
+		if first then
+			pcall(vise.storage.remove, "cfg")
+		end
 		if freed ~= nil then
-			pcall(vise.storage.set, freed, cfg[freed])
+			pcall(vise.storage.set, freed, freed_val)
 		end
 		if not save_failed then
 			save_failed = true
@@ -766,7 +772,7 @@ local function save_settings()
 		end
 		log(string.format("settings: moved into one stored value (%d settings): all of them save now", #KEY_ORDER))
 	end
-	vise.storage.set("cfg_version", CFG_VERSION)
+	pcall(vise.storage.set, "cfg_version", CFG_VERSION)
 end
 
 -- "key=value;key=value" (for save slots and the log export)
@@ -5886,9 +5892,10 @@ function F.ray(h: string, x1: number, y1: number, z1: number, x2: number, y2: nu
 	local e, n = F.end_buf, F.nrm_buf
 	buffer.fill(F.hit_buf, 0, 0)
 	buffer.fill(e, 0, 0)
-	local okr = call("SHAPETEST::GET_SHAPE_TEST_RESULT", "i32,buf,buf,buf,buf,b->u32", id, F.hit_buf, e, n, F.ent_buf,
-		false)
-	if okr and buffer.readu8(F.hit_buf, 0) ~= 0 then
+	buffer.fill(n, 0, 0)
+	local okr, status = call("SHAPETEST::GET_SHAPE_TEST_RESULT", "i32,buf,buf,buf,buf,b->u32", id, F.hit_buf, e, n,
+		F.ent_buf, false)
+	if okr and status == 2 and buffer.readu8(F.hit_buf, 0) ~= 0 then
 		local lx, ly, lz = x2 - x1, y2 - y1, z2 - z1
 		local len = math.sqrt(lx * lx + ly * ly + lz * lz)
 		for _, s in { 8, 4 } do
@@ -5944,13 +5951,18 @@ function F.selftest()
 		log("rays: off (the game stopped during the last ray test): no wall slumps, car leans or wall grabs")
 		return
 	end
+	local hag = N.hag(S.player)
+	if M.paused or S.in_vehicle or hag == nil or hag > 2.5 then
+		F.next_ray = S.real + 1.0
+		return
+	end
 	local ok, x, y, z = N.coords(S.player)
 	if not ok then
 		return
 	end
 	F.tries += 1
 	F.next_ray = S.real + 5
-	vise.storage.set(key, 1)
+	pcall(vise.storage.set, key, 1)
 	local hit, _, _, hz, _, _, nz = F.ray(S.player, x, y, z + 0.5, x, y, z - 4, 19)
 	pcall(vise.storage.remove, key)
 	if hit and nz > 0.6 then
@@ -8069,7 +8081,7 @@ end
 
 -- the name as stored: no characters the file uses, no spaces around it, 20 letters at most
 function Sv.clean(name: string): string
-	name = string.gsub(name, "[|=;%c]", "")
+	name = string.gsub(name, "[|=;#%c]", "")
 	name = string.match(name, "^%s*(.-)%s*$") or ""
 	return string.sub(name, 1, 20)
 end
@@ -8097,10 +8109,16 @@ function Sv.save(text: string)
 	end
 	if i ~= nil then
 		name = Sv.names[i] -- the same name again: saved over it
-	else
+	end
+	local data = serialize()
+	local ok = pcall(vise.storage.set, "save:" .. name, data)
+	if not ok or vise.storage.get("save:" .. name) ~= data then
+		note("Not saved: VISE storage is full or read-only")
+		return
+	end
+	if i == nil then
 		table.insert(Sv.names, name)
 	end
-	vise.storage.set("save:" .. name, serialize())
 	Sv.write()
 	M.rows_changed()
 	note("Saved as \"" .. name .. "\"")
