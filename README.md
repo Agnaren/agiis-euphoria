@@ -10,7 +10,7 @@ fights last long and end in knockouts and concussions.
 
 ## Download
 
-Get **Agiis-Euphoria-v7.3.1.zip** from the [Releases](../../releases/latest) page.
+Get **Agiis-Euphoria-v7.5.2.zip** from the [Releases](../../releases/latest) page.
 
 ## What it does
 
@@ -19,6 +19,9 @@ Get **Agiis-Euphoria-v7.3.1.zip** from the [Releases](../../releases/latest) pag
   a worse aim, groaning, until they go down or pass out.
 - **Guns:** pistols, SMGs, rifles, shotguns and snipers each have their own deadliness, damage,
   knockdown and bleeding.
+- **Snipers:** a headshot drops them dead where they stand, and no sniper hit throws anyone. A body
+  hit puts them down on the spot, or into a wall or car close behind them: they stumble back into
+  it, hold themselves up a moment, slide down and sit there dying. Works at any range.
 - **Panic and shock:** someone you shoot may run off screaming, drop the gun and charge at you,
   wander off crying for help, or freeze with a hand on the wound.
 - **Fist fights:** long fights, fighter types, stamina, jelly legs, sucker punches, grabbing a car or
@@ -32,8 +35,12 @@ Get **Agiis-Euphoria-v7.3.1.zip** from the [Releases](../../releases/latest) pag
 - **Falls:** a fall from a height hurts by how high it was: a broken leg that gives way, a broken
   arm held to the body, lying there crying until they pass out, or out cold at once. Nobody dies on
   impact, but some wake up screaming and die slowly. Falls into water are safe.
-- **In-game menu (F1):** every setting explained in plain words, named saves, ready-made setups
-  (Realistic, Cinematic, Brutal), and an optional tool to swap settings with friends.
+- **No limits (optional, off at first):** take the game's protection off people who can't be
+  killed (nightclub staff, for example), your own group too, and an experimental try at guns where
+  the game blocks them.
+- **In-game menu (F1, or R1 + L1 + Up on a controller):** every setting explained in plain words,
+  named saves, ready-made setups (Realistic, Cinematic, Brutal), the same settings in a window in
+  VISE's own overlay, and an optional tool to swap settings with friends.
 
 ## Requirements
 
@@ -46,7 +53,7 @@ GTA VI with **VISE 0.5.2 or newer**, including the `scripts/lib` folder that com
    `scripts/lib`). You should now have `scripts/agiis_euphoria.luau`.
 3. Optional, only for sharing your saves with friends: copy `Share-Settings(OPTIONAL).bat` into the
    same folder. The mod doesn't need it.
-4. Start the game and press **F1**.
+4. Start the game and press **F1** (or R1 + L1 + Up on a controller).
 
 Controls, saves, sharing, conflicts and troubleshooting are in `README.txt` inside the zip.
 

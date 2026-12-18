@@ -1,5 +1,40 @@
 # Changelog
 
+## 7.5.2
+Everything since 7.3.1 (the versions in between were never released on their own).
+
+- Snipers (Guns > Sniper):
+  - A headshot drops them dead where they stand, limp and silent (Headshot kills: 98%; the heavy
+    .50 always kills).
+  - No flying: no sniper hit throws anyone. A killed body is held still for a moment, so they sink
+    down where they stand instead of flipping over backwards.
+  - A body hit with a wall or car close behind them (Wall range, the way the shot went): they
+    stumble back into it, hold themselves up a moment with a hand on it and the other on the
+    wound, slide down and sit there dying (Sitting time). More shots jolt them; the third one or
+    a headshot ends it. Slump from: snipers only, or deadly hits from any gun.
+  - A leg hit takes the leg for good (down, crawling); an arm hit drops the gun; a heart shot from
+    far away freezes them a moment before they fold. Blood lands behind them, where the bullet
+    came out.
+  - Works at any range: the person in your sights is watched before the shot lands, even 300 m
+    away.
+  - Main > Test: "Sniper head", "Sniper body" and "Wall slump". Main > Stats: sniper headshots
+    and wall slumps. Brutal sits longest, Realistic shortest.
+- Main > No limits (all off at first):
+  - Kill anyone: takes the game's protection off people around you who can't be killed
+    (nightclub staff, for example), so they can die.
+  - Allies too: the same for people in your own group.
+  - Guns anywhere (experimental): tries to let you pick a gun where the game blocks it.
+- Controller: R1 + L1 + Up opens the menu (Main > Pad buttons: R1 + L1 + Up, R1 + Up or Off);
+  B closes it.
+- VISE's overlay (Insert) has an Agii's Euphoria window with every setting, tab by tab, in
+  sections that fold. Its Window tab sets the size (Small, Medium, Large) and when descriptions
+  show. Main > In VISE menu turns it off.
+- Cars and walls are found with rays now, not with the game's closest-car search (it can stop
+  the game when used often). vise.log says once, soon after you load in, whether rays work.
+- Fixed: some settings were never saved (fall damage among them): VISE keeps at most 256 values
+  per script. All settings are now stored as one value. After that, an older version of the mod
+  starts at its defaults (your named saves stay).
+
 ## 7.3.1
 - Fixed: Main > "Menu drawing: Overlay" drew the menu as a white screen with invisible text,
   and the white screen stayed after switching back to Game. The choice is gone: the menu always
