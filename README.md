@@ -2,15 +2,21 @@
 
 **Brutal, dramatic ragdoll and injury reactions, as a VISE script.**
 
-Made by **Agnar**, with help from Claude Opus 5.5 (an AI by Anthropic).
+Made by **Agnar**, with some help from Claude.
 
 People react to bullets, punches and cars like people: they stagger, grab their wounds, freeze in
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. Fist
 fights last long and end in knockouts and concussions.
 
-## Download
+## New in 7.5.3
 
-Get **Agiis-Euphoria-v7.5.2.zip** from the [Releases](../../releases/latest) page.
+Fight Club VI compatibility is automatic. Agii leaves the health bar and
+knockouts to Fight Club and keeps the visual blood effects. Outside the ring,
+mounted finishes take 15 to 40 punches and Standard lets people take a few
+more shots. The menu shows a confirmation when you change a setting.
+
+[Download the mod](https://github.com/Agnaren/agiis-euphoria/releases/latest)
+or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 
 ## What it does
 
@@ -35,27 +41,179 @@ Get **Agiis-Euphoria-v7.5.2.zip** from the [Releases](../../releases/latest) pag
 - **Falls:** a fall from a height hurts by how high it was: a broken leg that gives way, a broken
   arm held to the body, lying there crying until they pass out, or out cold at once. Nobody dies on
   impact, but some wake up screaming and die slowly. Falls into water are safe.
-- **No limits (optional, off at first):** take the game's protection off people who can't be
-  killed (nightclub staff, for example), your own group too, and an experimental try at guns where
-  the game blocks them.
+- **No limits (off by default)** temporarily removes damage flags Euphoria can read and restore.
+  Invincibility and group restrictions can still protect some people. Leave Kill anyone off
+  during missions because a character needed for a mission could die.
 - **In-game menu (F1, or R1 + L1 + Up on a controller):** every setting explained in plain words,
   named saves, ready-made setups (Realistic, Cinematic, Brutal), the same settings in a window in
   VISE's own overlay, and an optional tool to swap settings with friends.
 
 ## Requirements
 
-GTA VI with **VISE 0.5.2 or newer**, including the `scripts/lib` folder that comes with it.
+Use **VISE 0.9.0** for Windows x64 with its `scripts/lib` folder. The detector
+uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 ## Install
 
-1. Close the game.
-2. Copy the `scripts` folder from the zip into your game folder (the one that already has
-   `scripts/lib`). You should now have `scripts/agiis_euphoria.luau`.
-3. Optional, only for sharing your saves with friends: copy `Share-Settings(OPTIONAL).bat` into the
-   same folder. The mod doesn't need it.
-4. Start the game and press **F1** (or R1 + L1 + Up on a controller).
+1. Close the game. If updating, back up your Agii files and
+   `scripts/.data/agiis_euphoria.json` outside the game folder.
+2. Download **Agiis-Euphoria-v7.5.3.zip** from the release assets. Merge
+   `plugins` and `scripts` into the game folder containing `vise_core.dll`.
+   Keep the other VISE files. Replace all four matching files together.
+   - `plugins/AgiisCompatibility.asi`
+   - `scripts/agiis_euphoria.luau`
+   - `scripts/lib/agiis_euphoria_reactions.luau`
+   - `scripts/lib/agiis_euphoria_compat.luau`
+3. Start the game and press **F1** (or R1 + L1 + Up on a controller).
 
-Controls, saves, sharing, conflicts and troubleshooting are in `README.txt` inside the zip.
+The GitHub source archives are for developers. The release ZIP includes
+the compiled detector and the install folders. See [README.txt](README.txt)
+for controls, updating and removal.
+
+## Fight Club VI
+
+Agii shows **Fight Club compatibility detected** in green for five seconds
+once the character is visible in gameplay and the DLL has loaded. Protection
+starts immediately. Loading screens, character switches and the F1 menu delay
+the message. If Agii is off or only the file is present, an amber status
+explains why. The green check confirms that Agii enabled protection.
+**F1 > Main** shows **Fight Club** as **Auto**, then **Euphoria** changes
+to **Blood only** near a ring. No compatibility settings are needed.
+The master switch and Blood settings
+still apply. A compatible VISE script also gets one notice on its first request.
+
+The helper looks for `mods/fight_club.dll` or a loaded module of that name.
+It reads `mods/FightClub/venues.txt` at startup and sends the venue rows and
+ring corners to the script. The four corners take precedence over the marker.
+Restart the game after changing these files. For all three stock venues,
+enter within 40 m and leave beyond 50 m. Vertical clearance is 15 m on entry
+and 20 m on exit, with no height gate for a venue with unspecified height.
+The zones apply between events too. Fight Club or the game can still knock
+a fighter down or make them stumble.
+
+The script waits up to four seconds for discovery. If the helper reports no
+DLL, the status reads **Not found** and ordinary reactions continue. If the
+helper does not respond, the status reads **Default zones**. The Cage, B.A.M.
+Backyard and Under the Causeway stay protected. Those same defaults apply
+when the DLL is detected but no usable venue data is available.
+
+Fight Club controls the opponent's health bar, knockouts and recovery. Euphoria
+stops ordinary reactions, health changes, bleeding damage, forced falls, revivals
+and slow motion. Opening the menu leaves the fight running. NPCs in the ring
+and approach area are also excluded from ordinary tracking if you aim in from
+outside. On entry, Euphoria releases previously tracked NPCs and removes its own
+verified health bonus. It leaves replacement health values alone.
+
+The blood effects use your Blood settings. Euphoria watches the health of your
+melee opponent and NPCs near the ring. A decrease at the same maximum HP can
+add a face mark or a drop on the ground. **Hits observed** counts these decreases.
+Several blows can register together and refills do not count. With Blood off,
+the fight stays protected.
+
+### For other VISE script authors
+
+The optional `agiis_euphoria.compat.v1` event lets a VISE script request a
+temporary exclusion. Send the request before taking
+control and allow a script tick for Euphoria to release its state. Call
+`beforeIntro()` to request a five-second pause and `afterIntro()` when the
+cutscene ends. Renew the pause before it expires for longer scenes.
+
+```luau
+local event = "agiis_euphoria.compat.v1"
+local function beforeIntro()
+    if vise.events and vise.events.emit then
+        vise.events.emit(event, {owner="my_mod", id="intro", kind="pause", seconds=5})
+    end
+end
+local function afterIntro()
+    if vise.events and vise.events.emit then
+        vise.events.emit(event, {owner="my_mod", id="intro", kind="release"})
+    end
+end
+```
+
+Use the same `owner` and `id` to renew or release a request. Each field accepts
+1 to 40 letters, digits, underscores, dots or hyphens. Up to 64 requests may
+coexist. Each expires independently after `seconds` (1 to 120). A `pause` stops
+all Euphoria gameplay and visuals. A `zone` adds `x`, `y`, `z` and `radius` (2 to
+300 metres) and fully excludes the area, including blood. An `npc` request adds
+`handle`, the 16 raw handle bytes encoded as 32 hexadecimal digits in byte order.
+Senders should handle VISE events being unavailable. This is a
+one-way request with no acknowledgement. The built-in venues need no events.
+
+## Switching Euphoria off and on
+
+**Ctrl+Shift+R** or **F1 > Main > Mod on** releases the people Euphoria is
+tracking. After switching back on, those NPCs stay excluded nearby. Once
+Euphoria sees you more than 60 metres apart, they can be tracked again.
+New NPCs can be tracked immediately.
+
+If an NPC's maximum health changes unexpectedly, or their hidden health
+suddenly drops back to ordinary levels, Euphoria stops processing the change
+as damage and leaves that NPC alone until they despawn or the script reloads.
+This is a precaution. A health value alone cannot identify who changed it.
+
+## Settings and presets
+
+Choose **Save > Brutal** to see **Brutal preset ON** in the menu header.
+Switches show ON or OFF, choices show the selected name and sliders show the
+new value. Holding a button updates a single line. On busy pages Agii briefly
+shortens help text to keep controller hints visible. The confirmation shows
+the active change. Use **Save now** to verify a disk write.
+
+Standard now applies **46%** of body shot damage and **38%** of limb damage.
+Brutal keeps its **40%** and **35%** values. Existing saves retain their values.
+Use **Shots > Standard shot damage** to change just these two sliders. Choose
+**Save > Standard (defaults)** to reset the whole gameplay setup.
+
+In free roam, keep **Better fist fights**, **Ground fight**, **Knockouts**
+and **Fist knockouts** on in Fights. When the game puts you on top of your
+opponent, keep using the attack button (R2). Each sequence needs 15 to 40
+connected punches. Stepping away early or pausing for 2.5 seconds ends
+the sequence. The game controls the animation.
+
+Once you land the last hit, the opponent stays down while Agii tracks them,
+even after you walk away. **Fights > Mounted fatal chance** starts at 10%
+and applies once per completed sequence. Use 0% for knockouts only. The
+setting leaves ordinary fist fights and Fight Club bouts alone. You can
+check the hit count and outcome in `vise.log`.
+
+**Save now** confirms that VISE can read back the current settings and their version.
+If a write fails, Euphoria tries to restore the previous values and retries the active
+settings every five seconds while running. After a failed preset edit, check the Save
+tab for any pending restore and repeat the edit once storage is available.
+
+If the active configuration is unreadable, incomplete for this version or from a newer
+version, Euphoria uses defaults for the session and blocks settings and preset writes.
+Close the game and back up `scripts/.data/agiis_euphoria.json` before restoring a known
+good copy or switching to the right version. A failed startup read also needs a reload.
+
+## Build and verify locally
+
+Use Windows, MSVC with x64 C++ tools, a Windows SDK, Python 3.10+ and
+`luau` and `luau-compile` on PATH or in the directory specified by
+`LUAU_BIN`. Run `python tools/test_build.py` from the project root. The script checks all three scripts
+against VISE's 262,144-byte limit with LF and CRLF line endings. It then compiles and tests
+the packaged code using simulated game calls and an in-memory store. The storage tests
+cover reloads, older slots, capacity limits, malformed data, failed writes and recovery.
+Health tests simulate outside changes before and during cleanup, switch-off,
+re-enabling, live damage, repeated scans and failed writes. Compatibility tests
+replay a Fight Club knockout, check which game calls are allowed, exercise zone
+entry and exit, and check independent requests from different mods.
+Combat tests exercise the damage sliders, mounted poses, interruptions,
+15- and 40-hit finishes, dismounts and health handoffs.
+Notification tests use the installed VISE kit's recorder to check color,
+placement, menu density and controller hints. They also simulate loading
+screens, character changes, disabled mods and repeated detector broadcasts.
+The native tests load the newly built helper in a temporary host using inert
+files in place of other mods. The ZIP is written next to the project after
+the checks pass. The vendored [VISE header](third_party/vise/vise.h) comes from
+[VISE v0.9.0](https://github.com/letilav0/VISE/blob/v0.9.0/sdk/include/vise.h)
+under its [MIT license](third_party/vise/LICENSE.txt).
+
+Pass `--vise "path to your VISE game folder"` to run the installed strict native validator
+and test menu construction using a temporary copy of the VISE UI kit. This option reads the
+local installation without changing it. The tests cannot verify the actual in-game physics.
 
 ## If F1 does nothing
 
@@ -78,23 +236,24 @@ builds the game's font for its menus. That happens once.
 
 ## Is it safe?
 
-- [`source/agiis_euphoria.luau`](source/agiis_euphoria.luau) is the full, readable source. The
-  zip has the same code with the comments and indentation taken out, because the game only loads
-  scripts up to 256 KB.
-- The script only uses VISE's own functions: game natives, keyboard and pad input, drawing the menu,
-  `vise.log`, and VISE's settings storage. It has no file access of its own, no network, and nothing
-  to download.
-- [`source/Share-Settings.bat`](source/Share-Settings.bat) (named `Share-Settings(OPTIONAL).bat` in
-  the zip) is plain text too: a short batch header starts PowerShell on the rest of the same file.
-  It only reads and writes the mod's settings file and `.ragdoll` files you pick, makes a backup
-  before every import, and refuses to run while the game is open. Windows may say "Windows
-  protected your PC" the first time you run it, because it came from the internet: click
-  **More info**, then **Run anyway**.
+- The release ZIP contains the readable [main script](source/agiis_euphoria.luau),
+  [reaction library](source/lib/agiis_euphoria_reactions.luau) and
+  [compatibility library](source/lib/agiis_euphoria_compat.luau).
+- The [native helper](source/native/compat.cpp) is a compiled Windows plugin.
+  It checks for Fight Club, reads the venue text file (up to 64 KiB), and sends
+  detection data over VISE's local event bus. It never loads the Fight Club DLL,
+  writes to its files, calls game natives or connects to a network.
+- The Luau scripts use VISE for game natives, input, menu drawing, notifications,
+  script events, logging and settings storage.
+- The optional [settings sharing tool](source/Share-Settings.bat) is included as
+  `Share-Settings(OPTIONAL).bat`. It uses PowerShell to exchange named saves
+  through `.ragdoll` files. Close the game before running it. It backs up the
+  settings file before importing a save.
 
 ## Credits
 
 - **Agnar**: the idea, the design, and hours of testing in game.
-- **Claude Opus 5.5** (Anthropic): helped write the code.
+- **ShattForte** contributed health, physics, saves, menu and cleanup fixes in [PR #2](https://github.com/Agnaren/agiis-euphoria/pull/2).
 
 ## Permissions
 
