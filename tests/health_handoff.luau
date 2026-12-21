@@ -1,0 +1,300 @@
+-- Run the packaged script against ordinary native responses. Changes to
+-- ped.hp and ped.mx in the scenarios simulate a second health controller.
+local function boot()
+-- INSERT SCRIPT
+    return {cfg=cfg, T=T, U=U, S=S, Scan=Scan, P=P, Lab=Lab, M=M}
+end
+
+local passed = 0
+local function check(label, ok)
+    assert(ok, label)
+    passed += 1
+    print("PASS", label)
+end
+
+local h, player = string.rep("a", 16), string.rep("p", 16)
+local function start(options)
+    data, callbacks, calls, replies = {}, {}, {}, {}
+    vise.native.available = function() return true end
+    vise.input.is_down, vise.input.just_pressed = no, no
+    local a = boot()
+    local p = {hp=200, mx=200, distance=1, exists=true, writes=0}
+    a.cfg.tough_on = false
+    a.cfg.fight_on = false
+    a.cfg.guard_on = false
+    for key, value in options or {} do a.cfg[key] = value end
+    local s = a.S
+    s.player, s.weapon_cls, s.now, s.shot_t = player, "fist", 10, -10
+    s.in_vehicle, s.px, s.py, s.pz = false, 0, 0, 1
+    replies["PLAYER::PLAYER_PED_ID"] = function() return player end
+    replies["ENTITY::DOES_ENTITY_EXIST"] = function() return p.exists end
+    replies["ENTITY::GET_ENTITY_COORDS"] = function(x) return if x==h then p.distance else 0, 0, 1 end
+    replies["PED::IS_PED_HUMAN"] = function(x) return x==h end
+    replies["PED::GET_MELEE_TARGET_FOR_PED"] = function() return h end
+    replies["ENTITY::GET_ENTITY_MAX_HEALTH"] = function() return p.mx end
+    replies["ENTITY::GET_ENTITY_HEALTH"] = function() return p.hp end
+    replies["ENTITY::SET_ENTITY_HEALTH"] = function(_, val)
+        p.writes += 1
+        if p.interrupt then p.hp, p.mx = 185, 250
+        elseif not p.refuseHP then p.hp = math.clamp(val, 0, p.mx) end
+    end
+    local function setMax(_, val)
+        p.writes += 1
+        if p.refuseMax then return end
+        p.mx = val
+        if p.clamp then p.hp = math.min(p.hp, p.mx) end
+    end
+    replies["ENTITY::SET_ENTITY_MAX_HEALTH"] = setMax
+    replies["PED::SET_PED_MAX_HEALTH"] = setMax
+    replies["ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND"] = function() return 1 end
+    a.Scan.melee()
+    assert(s.tracked[h], "fixture NPC not tracked")
+    p.writes = 0
+    table.clear(calls)
+    return a, p, s.tracked[h]
+end
+
+local function toggle()
+    vise.input.is_down = function(k) return k=="CTRL" or k=="SHIFT" end
+    vise.input.just_pressed = function(k) return k=="R" end
+    callbacks.tick(0.1)
+    vise.input.is_down, vise.input.just_pressed = no, no
+end
+
+local function runTicks(n)
+    for i = 1,n do callbacks.tick(0.1) end
+end
+
+local function noReaction(a)
+    return not a.S.tracked[h] and a.S.count==0 and a.S.stats.kos==0 and a.S.stats.kills==0
+        and not calls["TASK::CLEAR_PED_TASKS"] and not calls["PED::_REQUEST_RAGDOLL_FOR_PED"]
+        and not calls["PED::RESURRECT_PED"] and not calls["ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY"]
+end
+
+for _, ko in {true, false} do
+    local a,p,t = start({ko_on=ko})
+    assert(p.hp==100200 and p.mx==100200)
+    a.S.melee_t = a.S.now-0.1
+    p.hp, p.mx = 200, 200
+    a.U.ped(t)
+    check(if ko then "Melee health reset does not cause a false KO" else "Reset with KO off does not trigger death",
+        noReaction(a) and p.hp==200 and p.mx==200 and p.writes==0)
+end
+
+do
+    local a,p,t = start()
+    p.hp, p.mx = 250, 250
+    a.T.forget(t, true)
+    check("Late cleanup preserves 250/250 instead of writing 1/200", p.hp==250 and p.mx==250 and p.writes==0)
+    a.T.track(h)
+    a.Scan.melee()
+    replies["PED::GET_CLOSEST_PED"] = function(_,_,_,_,_,_,buf)
+        buffer.writestring(buf,0,h)
+        return true
+    end
+    a.Scan.near()
+    check("Neither melee nor proximity reacquires a released foreign NPC", noReaction(a) and p.writes==0)
+    p.distance=150
+    runTicks(50)
+    check("Distance does not expire a confirmed conflict", p.writes==0 and a.T.holds[h].external)
+    p.exists=false
+    a.S.real+=3
+    a.T.sweep_holds()
+    check("A confirmed despawn frees the handle", not a.T.holds[h])
+    p.exists,p.hp,p.mx = true,200,200
+    a.T.track(h)
+    local nextPed=a.S.tracked[h]
+    local writes=p.writes
+    a.T.forget(t,true)
+    check("An old record cannot release a replacement NPC", nextPed and nextPed~=t and a.S.tracked[h]==nextPed and p.writes==writes)
+end
+
+do
+    local a,p,t = start()
+    a.S.melee_t = a.S.now
+    p.hp=175
+    a.U.ped(t)
+    check("HP-only reset removes the owned maximum without changing HP", noReaction(a)
+        and p.hp==175 and p.mx==200 and not calls["ENTITY::SET_ENTITY_HEALTH"])
+    a,p,t = start()
+    p.hp=250
+    a.U.ped(t)
+    check("HP-only reset above the old base is not clamped", noReaction(a) and p.hp==250 and p.writes==0)
+    a,p,t = start({death_buffer=0})
+    p.mx=350
+    a.U.ped(t)
+    check("Maximum-only change hands off an unbuffered NPC", noReaction(a) and p.mx==350 and p.hp==200 and p.writes==0)
+    a,p,t=start({tough_on=true,tough_chance=1,tough_min=1.5,tough_max=1.5})
+    assert(p.mx==100300 and p.hp==100300)
+    p.hp,p.mx=120,240
+    a.U.ped(t)
+    check("Toughness and hidden health leave a replacement maximum intact", noReaction(a) and p.hp==120 and p.mx==240 and p.writes==0)
+    a,p,t=start()
+    p.hp,p.mx=0,220
+    a.S.shot_t=a.S.now
+    a.U.ped(t)
+    check("A changed maximum prevents a false resurrection", noReaction(a) and p.writes==0)
+end
+
+do
+    local a,p,t=start()
+    p.hp=100137
+    p.clamp=true
+    a.T.forget(t,true)
+    check("Real damage survives a game that clamps HP during max restoration", p.hp==137 and p.mx==200)
+    a,p,t=start({death_buffer=0})
+    t.buffer=1 -- the menu can simulate a buffer during reaction tests
+    a.T.forget(t,true)
+    check("A simulated buffer is never subtracted on release", p.hp==200 and p.writes==0)
+    a,p,t=start()
+    a.S.melee_t=a.S.now-0.1
+    p.hp-=15000
+    a.U.ped(t)
+    check("A real takedown with the intact maximum still triggers a KO",a.S.tracked[h]==t and t.state=="ko" and a.S.stats.kos==1)
+    table.clear(calls)
+    p.hp,p.mx=155,180
+    a.U.ped(t)
+    check("A changed maximum during a KO releases control without taking a new task",
+        not a.S.tracked[h] and calls["PED::SET_PED_KEEP_TASK"][2]==false and not calls["TASK::CLEAR_PED_TASKS"]
+        and not calls["ENTITY::SET_ENTITY_HEALTH"] and p.hp==155)
+    a,p,t=start({death_buffer=1000})
+    p.hp=975
+    check("A normal hit through a smaller buffer remains eligible for reactions",a.T.check_health(t,p.hp) and a.S.tracked[h]==t)
+    a.T.forget(t,true)
+    check("Switching off before a reaction never forces one HP",p.mx==200 and p.hp>1 and p.hp<=200)
+    a,p,t=start({death_buffer=1000})
+    p.hp=200
+    a.U.ped(t)
+    check("Small buffer still detects a reset to normal HP",p.hp==200 and p.mx==200 and noReaction(a))
+    a,p,t=start()
+    p.hp,p.mx=250,250
+    replies["ENTITY::GET_ENTITY_MAX_HEALTH"]=function() error("not readable") end
+    a.U.ped(t)
+    check("An unreadable maximum defers hit processing", a.S.tracked[h]==t and p.writes==0 and t.last_hp==100200)
+    a.T.forget(t,true)
+    check("No cached HP subtraction on unreadable cleanup",p.hp==250 and p.mx==250 and p.writes==0)
+end
+
+do
+    local a,p,t=start()
+    a.P.queue(h,2,1,2,5,2,1)
+    a.P.sn_c, a.Scan.sn_h, a.Scan.far_h = h,h,h
+    table.insert(a.S.reflexes, {h=h,t=t})
+    table.insert(a.Lab.later, {t=t,at=25,n=1})
+    p.hp,p.mx=221,221
+    a.U.ped(t)
+    check("Handoff discards queued forces, reflexes, sniper hooks and delayed tests",
+        #a.S.pushes==0 and #a.S.reflexes==0 and #a.Lab.later==0 and not a.P.sn_c and not a.Scan.sn_h and not a.Scan.far_h)
+    a,p,t=start()
+    p.hp,p.mx=250,250
+    a.T.apply_buffer(t)
+    check("Pending buffer retry cannot replace outside health",noReaction(a) and p.writes==0)
+    a,p,t=start({death_buffer=0})
+    t.buf_want=100000
+    p.interrupt=true
+    a.T.apply_buffer(t)
+    check("An interrupted buffer write cannot run a fallback over new values",p.mx==250 and p.hp==185 and noReaction(a))
+    a,p,t=start()
+    replies["ENTITY::SET_ENTITY_MAX_HEALTH"]=function() p.hp,p.mx=220,270 end
+    a.T.forget(t,true)
+    check("A maximum change between setters stops the second setter",p.hp==220 and p.mx==270
+        and not calls["PED::SET_PED_MAX_HEALTH"] and not calls["ENTITY::SET_ENTITY_HEALTH"] and a.T.holds[h].external)
+    a,p,t=start({death_buffer=0})
+    t.buf_want=100000
+    p.refuseHP=true
+    a.T.apply_buffer(t)
+    check("A refused HP addition returns the unclaimed maximum",p.mx==200 and p.hp==200 and t.buffer==0 and t.buf_retry_t>0)
+end
+
+do
+    local a,p,t=start()
+    toggle()
+    check("Ctrl+Shift+R releases and saves the off setting",not a.cfg.enabled and a.S.count==0
+        and p.hp==200 and p.mx==200 and string.find(data.cfg,"enabled=false",1,true))
+    p.writes,p.hp,p.mx=0,250,250
+    table.clear(calls)
+    a.T.track(h)
+    runTicks(100)
+    check("Disabled for ten seconds without scanning or writing",not a.S.tracked[h] and p.writes==0
+        and not calls["PED::GET_MELEE_TARGET_FOR_PED"])
+    a.M.open=true
+    a.M.update_pause()
+    check("Opening the menu while disabled does not alter game time",not calls["MISC::SET_TIME_SCALE"])
+    a.M.open=false
+    toggle()
+    runTicks(30)
+    check("Rapid re-enable keeps released nearby NPCs out", a.cfg.enabled and not a.S.tracked[h] and p.writes==0)
+    p.distance=75
+    replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
+    runTicks(30)
+    check("A replacement maximum while off prevents later reacquisition",a.T.holds[h].external and p.writes==0)
+    a,p,t=start()
+    toggle()
+    p.distance=75
+    replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
+    toggle()
+    runTicks(30)
+    check("Ordinary switch-off hold clears after separation", not a.T.holds[h])
+    p.distance=1
+    a.T.track(h)
+    check("NPCs returning after separation can be tracked",a.S.tracked[h] and p.hp==100200)
+    a,p,t=start()
+    p.hp,p.mx=250,250
+    toggle()
+    toggle()
+    runTicks(20)
+    check("Late off/on cycle cannot corrupt health or reapply the buffer",p.hp==250 and p.mx==250 and p.writes==0 and not a.S.tracked[h])
+    callbacks.unload()
+    check("Unload leaves the released NPC alone",p.writes==0)
+    a,p,t=start()
+    p.hp,p.mx=250,250
+    callbacks.unload()
+    check("Unloading directly also preserves a replacement health system",p.hp==250 and p.mx==250 and p.writes==0)
+end
+
+do
+    local a,p,t=start()
+    p.refuseMax=true
+    a.T.forget(t,true)
+    assert(a.T.cleanup[h])
+    p.refuseMax,p.writes,p.hp,p.mx=false,0,250,250
+    a.T.retry_cleanup(true)
+    check("Discard delayed cleanup when max health changes",p.mx==250 and p.hp==250 and p.writes==0 and not a.T.cleanup[h])
+    a,p,t=start()
+    p.refuseMax=true
+    a.T.forget(t,true)
+    p.refuseMax,p.writes,p.hp=false,0,155
+    a.T.retry_cleanup(true)
+    check("Discard delayed cleanup when only current HP changes",p.hp==155 and p.writes==0 and not a.T.cleanup[h])
+    a,p,t=start()
+    p.refuseMax=true
+    a.T.forget(t,true)
+    p.refuseMax=false
+    a.T.retry_cleanup(true)
+    check("Unchanged snapshots allow a verified retry while active",p.hp==200 and p.mx==200 and not a.T.cleanup[h])
+    a,p,t=start()
+    p.refuseMax=true
+    a.T.forget(t,true)
+    for i=1,4 do a.T.retry_cleanup(true) end
+    p.writes=0
+    a.T.retry_cleanup(true)
+    check("Permanent refusal cannot cause an infinite write loop",not a.T.cleanup[h] and a.T.holds[h] and p.writes==0)
+    a,p,t=start()
+    p.refuseMax=true
+    toggle()
+    p.refuseMax,p.writes,p.hp,p.mx=false,0,250,250
+    runTicks(30)
+    toggle()
+    runTicks(30)
+    check("A rejected reset at switch-off never resumes after re-enable",p.writes==0 and p.mx==250 and not a.T.cleanup[h])
+    a,p,t=start()
+    p.refuseMax=true
+    a.T.forget(t,true)
+    assert(a.T.cleanup[h])
+    p.refuseMax,p.writes=false,0
+    toggle()
+    runTicks(30)
+    callbacks.unload()
+    check("Disable cancels already queued writes, including unload",p.writes==0 and not a.T.cleanup[h])
+end
+print(passed,"handoff checks passed")
