@@ -488,4 +488,36 @@ do
     tick(65)
     check("Duplicate requests cannot flood the HUD",not a.S.compat_popup and #p.toasts==0)
 end
+-- An explicit handoff or new target must still be checked between two
+-- scheduled updates of a quiet NPC.
+for _,case in {"custom","target","queue","idle"} do
+    local a,p=start(0,0,1)
+    a.cfg.kill_anyone=false
+    tick()
+    local t=assert(a.S.tracked[ped])
+    p.target=false
+    a.S.melee_target=nil
+    t.slot=a.S.wtick%2
+    assert(not a.T.due(ped,t,(a.S.wtick+1)%2))
+    if case=="custom" then
+        callbacks[event]({kind="npc",owner="fight",id="A",handle=string.rep("61",16),seconds=2})
+    else
+        p.nx,p.ny,p.nz=-1169,1236,4
+        p.target=case=="target"
+        if case=="queue" then
+            a.P.queue(ped,1,1,1,5,5,1)
+            table.insert(a.Lab.later,{t=t,at=a.S.now,n=1})
+        end
+    end
+    table.clear(calls)
+    tick()
+    if case=="custom" or case=="target" then
+        check("Immediate protection on an idle frame - "..case,not a.S.tracked[ped] and p.hp==960 and p.mx==960)
+    else
+        check("Idle frame cannot write over a remote venue - "..case,noHealthWrites()
+            and #a.S.pushes==0 and #a.Lab.later==0 and not calls["PED::_REQUEST_RAGDOLL_FOR_PED"])
+        tick()
+        check("Remote handoff before processing - "..case,not a.S.tracked[ped] and p.hp==960 and p.mx==960)
+    end
+end
 print(passed,"compatibility checks passed")

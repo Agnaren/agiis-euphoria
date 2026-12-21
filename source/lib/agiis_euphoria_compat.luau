@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Combat tracking never owns the visual observers.
-local Compat = {version = "7.5.3"}
+local Compat = {version = "7.5.4"}
 local EVENT = "agiis_euphoria.compat.v1"
 local DETECTOR = "agiis_euphoria.detector.v1"
 
@@ -254,9 +254,11 @@ function Compat.install(ctx)
 		pcall(ctx.events.on,EVENT,receive)
 	end
 
+	local owners={}
 	local function refresh()
+		if count==0 and not next(requests) then return nil end
 		table.clear(protected)
-		local owners={}
+		table.clear(owners)
 		activeOwners,count,protectedCount=0,0,0
 		local paused
 		for k,r in requests do
@@ -300,7 +302,7 @@ function Compat.install(ctx)
 		-- Do not touch a custom fight before the detector's first broadcast.
 		if listening and detected==nil and S.real<4 then return "pause",pending end
 		if not S.player then return C.mode,zone end
-		local known,x,y,z = N.coords(S.player)
+		local known,x,y,z = N.player_position()
 		if not known then
 			if C.mode then return C.mode,zone end
 			if #clubs>0 then return "pause",unreadable end
@@ -432,8 +434,13 @@ function Compat.install(ctx)
 		-- Menu drawing can run at 240 Hz. Check the player every frame, but
 		-- only rescan the crowd when it can act or a mod requests protection.
 		if not worldDue and count==0 then return end
+		-- Idle bystanders only run on their assigned update. Check them before
+		-- that update. Developer requests, overrides and queued effects still
+		-- get immediate checks. New targets also check C.blocked in T.track.
+		local slot=(S.wtick+1)%2
 		for h,t in S.tracked do
-			if C.blocked(h) then T.forget(t,true,"zone") end
+			if (count>0 or t.unprot or t.took_control or t.rag_lock or T.due(h,t,slot))
+				and C.blocked(h) then T.forget(t,true,"zone") end
 		end
 		for h in T.cleanup do
 			if C.blocked(h) then T.hold(h,true) end

@@ -155,6 +155,40 @@ for _,tab in M.specs do
     end
 end
 check("All menu control formats can be displayed",touched>200)
+
+-- Use the installed VISE menu's polling and action queue, including an
+-- ambiguous frame where a controller mapper sends both Accept and Back.
+replies["ENTITY::GET_ENTITY_COORDS"]=function() return 0,0,1 end
+cfg.enabled,cfg.menu_pause=true,true
+local requests=0
+local original=Scan.crosshair_ped
+Scan.crosshair_ped=function() requests+=1 return nil end
+local function mainTest()
+    UI.input.set_test({})
+    if not UI.is_open(M.page) then M.page:open() end
+    M.page:set_tab(1)
+    local list=M.page.tabs[1].list
+    list.selected=table.find(list.rows,findRow(list,"Run test"))
+    tick(4)
+    assert(M.open and M.paused and not C.mode)
+end
+local function pad(held)
+    UI.input.set_test(held)
+    tick()
+    UI.input.set_test({})
+    tick(3)
+end
+mainTest()
+pad({back=true})
+check("B on Run test only closes the menu",not M.open and requests==0 and not S.test_requested)
+mainTest()
+pad({accept=true,back=true})
+check("B overrides a simultaneous Accept on Run test",not M.open and requests==0 and not S.test_requested)
+mainTest()
+pad({accept=true})
+check("A on Run test still selects a target once",not M.open and requests==1 and not S.test_requested)
+UI.input.set_test(nil)
+Scan.crosshair_ped=original
 callbacks.unload()
 check("Reload removes the old HUD callback",not M.notice_hud)
 print(passed,"notification checks passed")

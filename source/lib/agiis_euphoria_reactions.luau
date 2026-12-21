@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Loaded by scripts/agiis_euphoria.luau, never as a standalone script.
-local Reactions = { version = "7.5.3" }
+local Reactions = { version = "7.5.4" }
 
 -- No per-game state at module scope. A reload binds fresh state and helpers.
 function Reactions.install(ctx)
@@ -4014,16 +4014,8 @@ function Reactions.install(ctx)
 		if S.counted[h] then
 			return
 		end
-		if S.counted_n >= 300 then
-			for k in S.counted do -- forget bodies that are gone
-				if not N.exists(k) then
-					S.counted[k] = nil
-					S.counted_n -= 1
-				end
-			end
-		end
 		S.counted[h] = true
-		S.counted_n += 1
+		table.insert(S.counted_list, h)
 		if by_player == nil then
 			local ok, src = call("PED::GET_PED_SOURCE_OF_DEATH", "h->h", h)
 			by_player = ok and S.player ~= nil and (src == S.player or (S.veh ~= nil and src == S.veh))
@@ -4485,6 +4477,18 @@ function Reactions.install(ctx)
 		U.watch_hit(t, hit, hp)
 	end
 
+	-- Lasting KOs have no wake timer. Release their tracking slot on the
+	-- same distance rule as bystanders, never on a failed position read.
+	function U.release_distant(t): boolean
+		if S.now < t.next_far then return false end
+		t.next_far = S.now + 2
+		local ok, x, y = N.coords(t.handle)
+		local limit = if t.handle == Scan.far_h and S.now - Scan.far_t < 5 then 700 else 150
+		if not ok or not S.player or (x - S.px)^2 + (y - S.py)^2 <= limit^2 then return false end
+		T.forget(t, true, "idle")
+		return true
+	end
+
 	function U.watch_tick(t: { [string]: any })
 		local h = t.handle
 		if t.rag_lock and S.now >= t.lock_until then
@@ -4508,13 +4512,7 @@ function Reactions.install(ctx)
 			T.apply_buffer(t)
 			if S.tracked[t.handle] ~= t then return end
 		end
-		if S.now >= t.next_far then
-			t.next_far = S.now + 2
-			if N.dist(t.handle) > (if t.handle == Scan.far_h and S.now - Scan.far_t < 5 then 700 else 150) then
-				T.forget(t, true, "idle")
-				return
-			end
-		end
+		if U.release_distant(t) then return end
 		-- wounded, bleeding or coming back for more: watched longer
 		local keep = (cfg.bleed_on and (t.bleed_fast + t.bleed_slow) > 0) or t.wounds > 0 or t.round2_t > 0
 			or t.floor_until > S.now
@@ -4792,6 +4790,7 @@ function Reactions.install(ctx)
 	end
 
 	function U.ko_tick(t: { [string]: any })
+		if t.mount_ko and U.release_distant(t) then return end
 		W.keep_down(t)
 		-- out cold: fall, arms up stiff, seizure, still
 		if S.now >= t.phase_end then
@@ -4980,9 +4979,7 @@ function Reactions.install(ctx)
 		local h = t.handle
 		local hp = N.health(h)
 		if hp == nil then
-			if not N.exists(h) then
-				T.forget(t, false)
-			end
+			T.check_despawn(t)
 			return
 		end
 		-- Validate before death, damage records, knockouts and queued heals.

@@ -122,7 +122,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (!info || !host->register_tick || !host->unregister_tick || !host->emit_event)
         return VISE_ERR_INVALID_ARG;
     if (api) return VISE_ERR_ALREADY_REGISTERED;
-    *info = {sizeof(*info), 1, 3, view("Agii's Euphoria compatibility"), view("7.5.3"), view("Agnar")};
+    *info = {sizeof(*info), 1, 3, view("Agii's Euphoria compatibility"), view("7.5.4"), view("Agnar")};
     elapsed = 2;
     snapshot.clear();
     warned = false;
