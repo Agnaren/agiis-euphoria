@@ -1,4 +1,4 @@
-Agii's Euphoria v7.5.3 for GTA VI
+Agii's Euphoria v7.5.4 for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
@@ -33,9 +33,21 @@ Use the arrow keys or D-pad to move. Press Enter or A to choose.
 Use Q and E or the shoulder buttons to change tabs. Space shows more
 information where available. Backspace or B closes the menu.
 Ctrl+Shift+R switches the mod on or off.
-Ctrl+Shift+T runs the reaction you chose in Main > Test on your target.
+Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
+Pressing B or closing the menu cancels any pending shortcut.
 
-NEW IN 7.5.3
+NEW IN 7.5.4
+
+- B cancels a pending reaction test. Closing the menu discards any test
+  shortcut pressed while the menu was open. A still selects Run test.
+- Fewer repeated crowd and camera checks. Cleanup of old NPC records is
+  spread across updates. Untouched bystanders keep their movement and tasks.
+- If someone drops when you press B, turn on Main > Log hits and try
+  again. Look for "Controller B / Back" in vise.log. A line starting
+  with "Reaction test started via" tells you what started a test.
+  Turn Log hits off again when you're done.
+
+ALSO INCLUDED FROM 7.5.3
 
 - Near a Fight Club ring, open F1 > Main. Look for Blood only and the name
   of the venue. Agii can add facial blood and drops. Fight Club controls
@@ -74,7 +86,7 @@ CONFLICTS
 
 TROUBLESHOOTING
 
-If F1 does nothing, check vise.log for "Agii's Euphoria v7.5.3" and
+If F1 does nothing, check vise.log for "Agii's Euphoria v7.5.4" and
 "agiis_euphoria". If a library is missing or mismatched, copy all four
 files again from the same ZIP. Check Main > Menu key if you rebound F1.
 If the menu flickers, try tick_hz = 240 in vise.ini.
@@ -90,6 +102,7 @@ Keep the settings file if you want to use those saves again.
 CREDITS
 
 Made by Agnar, with some help from Claude.
+Thanks to Dual_Elites for reporting the Xbox B button issue.
 Thanks to ShattForte for the four commits in pull request #2.
 The detector uses the VISE SDK. See VISE-SDK-LICENSE.txt.
 Please ask Agnar before re-uploading or reusing this mod. See LICENSE.txt.

@@ -1,58 +1,49 @@
 **Brutal, dramatic ragdoll and injury reactions for GTA VI.**
 Made by **Agnar**, with some help from Claude.
 
-In the ring, Agii handles the blood and Fight Club VI decides who goes down.
-Back on the street, ground fights last longer and people can take a few more shots on Standard.
+You can back out of the menu with **B** without setting off a queued reaction.
+Agii also does less work on busy streets and leaves bystanders to get on with their day.
 
 ### Install
 
 1. Close the game. If you're updating, back up `scripts/.data/agiis_euphoria.json`.
-2. Download **Agiis-Euphoria-v7.5.3.zip** below. Copy **both** `scripts` and `plugins`
-   into your game folder. Merge the folders and replace the matching Agii files.
+2. Download **Agiis-Euphoria-v7.5.4.zip** below. Copy **both** `scripts` and `plugins`
+   into your game folder. Merge the folders and replace all four matching Agii files.
 3. Start the game and press **F1** or **R1 + L1 + Up**.
 
-Use **VISE 0.9.0** with its `scripts/lib` folder. Both new Luau libraries are required.
+Use **VISE 0.9.0** with its `scripts/lib` folder. Both Luau libraries are required.
 The included `AgiisCompatibility.asi` detects Fight Club VI. Fight Club itself is optional.
 
-### New in 7.5.3
+### New in 7.5.4
+
+#### Xbox controller and reaction tests
+
+- Fixed a case where pressing **B** to close the menu could trigger a reaction on
+  the person you were looking at. If **Death** was selected, they could drop on the spot.
+- **B / Back** cancels a pending test, even if you press **A** at the same time.
+  Shortcuts pressed while the menu is open no longer carry over into gameplay.
+- To run a test, hold **Ctrl + Shift** first, then tap **T** in game. You can also
+  select **F1 > Main > Run test** with **A** or **Enter**.
+- If it still happens in free roam, turn on **Main > Log hits** and try again.
+  Look for **Reaction test started via** in `vise.log` to see whether Agii ran a
+  test and what triggered it.
+
+#### NPC tracking and cleanup
+
+- Fewer repeated checks for nearby people, especially in crowds and when aiming
+  through a scope. Agii reuses the same camera reading for nearby and distant targets.
+- Fixed nearby NPCs dropping off the list and getting their extra health applied
+  again when the street was busy.
+- Bystanders keep walking or doing their own thing when Agii stops tracking them.
+  If someone disappears, Agii clears any pending reactions and knockback for them.
+- Agii clears old records a few at a time so a long fight doesn't trigger one big
+  cleanup all at once.
 
 #### Fight Club Compatibility
 
-- Agii detects [Fight Club VI](https://github.com/eyedeuh/Fight-Club-VI) automatically.
-  Once your character loads, look for **Fight Club compatibility detected** in green.
-- Near **The Cage**, **B.A.M. Backyard** or **Under the Causeway**, Agii switches to
-  **Blood only**. You still get blood on faces and on the ground. Fight Club controls the
-  health bar, knockdowns, knockouts and recovery.
-- Check the venue and mode under **F1 > Main**. Leave the area and normal reactions return.
+- **Blood only** stays automatic near Fight Club VI venues. Fight Club still controls
+  health, knockdowns, knockouts and recovery. Check the venue and mode under **F1 > Main**.
 
-#### Longer ground fights
-
-- Outside Fight Club, keep pressing **R2** when you're on top of an opponent. Agii picks
-  a target of **15 to 40 punches** each time. Only punches that land count.
-- Step off early and they can still get up. Land the last punch and they stay down while
-  Agii tracks them.
-- The final punch has a **10% chance of death** by default. Set **Fights > Mounted fatal chance**
-  to **0%** for knockouts only.
-
-#### Standard preset and menu
-
-- On Standard, body shot damage drops from **50% to 46%** and limb damage from **40% to 38%**.
-  Headshots and other presets stay the same. Use **Shots > Standard shot damage** to apply
-  just those two changes to your current setup.
-- The menu confirms changes like **Brutal preset ON** and shows new slider values.
-  You can now scroll past **Log hits** to reach **Stats** and **About**.
-
-#### Fixes and mod support
-
-- Split the script into three smaller Luau files to fix the [VISE loading error](https://github.com/Agnaren/agiis-euphoria/issues/3).
-  You can leave the file size limit in `vise.ini` alone.
-- Fixed extra health stacking after revives, NPCs getting stuck at 1 HP, incorrect knockback
-  and a crash when an NPC disappeared mid-reaction.
-- Turning off **Kill anyone** restores the protections Agii changed on surviving NPCs.
-- Agii checks that VISE saved your settings and warns you if a save fails.
-- Other VISE mods can ask Agii to leave a specific NPC or area alone during a scene.
-
-Thanks to **eyedeuh** for [reporting the Fight Club conflict](https://github.com/Agnaren/agiis-euphoria/issues/1)
-and **ShattForte** for all four commits in [PR #2](https://github.com/Agnaren/agiis-euphoria/pull/2).
+Thanks to **Dual_Elites** for reporting the Xbox **B** button issue.
 
 Older changes are in [CHANGELOG.md](https://github.com/Agnaren/agiis-euphoria/blob/main/CHANGELOG.md).

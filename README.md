@@ -8,7 +8,19 @@ People react to bullets, punches and cars like people: they stagger, grab their 
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. Fist
 fights last long and end in knockouts and concussions.
 
-## New in 7.5.3
+## New in 7.5.4
+
+Pressing **B** to back out of the menu now cancels any pending reaction test.
+Agii also makes fewer repeated checks in crowds and leaves bystanders alone
+when it stops tracking them.
+
+- To run a reaction on purpose, choose **F1 > Main > Run test** with **A** or
+  **Enter**, or hold **Ctrl + Shift** before tapping **T** during gameplay.
+- If someone still drops when you press **B**, turn on **Main > Log hits** and
+  try again. In `vise.log`, **Reaction test started via** tells you what
+  triggered a test. **Controller B / Back** records a detected back input.
+
+## Fight Club Compatibility
 
 Fight Club VI compatibility is automatic. Agii leaves the health bar and
 knockouts to Fight Club and keeps the visual blood effects. Outside the ring,
@@ -57,7 +69,7 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.5.3.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.5.4.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
@@ -253,6 +265,7 @@ builds the game's font for its menus. That happens once.
 ## Credits
 
 - **Agnar**: the idea, the design, and hours of testing in game.
+- **Dual_Elites** reported the Xbox B button issue.
 - **ShattForte** contributed health, physics, saves, menu and cleanup fixes in [PR #2](https://github.com/Agnaren/agiis-euphoria/pull/2).
 
 ## Permissions

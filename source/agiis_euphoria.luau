@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.5.3 for GTA VI 1.0.2.1 under VISE
+-- Agii's Euphoria v7.5.4 for GTA VI 1.0.2.1 under VISE
 -- Install scripts/ and plugins/ together. The VISE detector is plugins/AgiisCompatibility.asi.
 -- Made by Agnar, with some help from Claude.
 --
@@ -20,6 +20,7 @@
 --   Blood:  wounds bleed, drip on the ground as people move, and people bleed out.
 --   Cars:   what happens to someone you hit depends on how fast you were going.
 --
+-- v7.5.4: tracking, cleanup and safeguards for the reaction test shortcut.
 -- v7.5.3: Fight Club detection, mounted finishers, settings feedback and stability fixes.
 --         Includes ShattForte's four contributions in pull request #2.
 --         The game could shut down when someone the mod had made drunk or silent
@@ -94,7 +95,7 @@
 -- rate some frames get no menu: tick_hz = 240 fixes it.
 
 local TAG = "agiis_euphoria: "
-local LIB_VERSION = "7.5.3"
+local LIB_VERSION = "7.5.4"
 local VERSION = LIB_VERSION
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
@@ -1216,7 +1217,9 @@ local S: { [string]: any } = {
 	},
 	gun = nil :: number?, -- the gun type in your hand (1 pistol ... 6 other), nil for no gun
 	counted = {}, -- handle -> true: a death already counted (every kill counts once)
-	counted_n = 0,
+	counted_list = {}, -- compact sweep order, separate from the lifetime kill stats
+	counted_i = 1,
+	next_counted = 0,
 	reflexes = {}, -- head reflexes playing out right now
 	last_event = "waiting",
 	buffer_note = "-",
@@ -1308,6 +1311,20 @@ function N.coords(h: string): (boolean, number, number, number)
 		return false, 0, 0, 0
 	end
 	return true, x, y, z
+end
+
+-- The compatibility check and the finder run in the same callback.
+-- Reuse a successful player position only for that callback and handle.
+function N.player_position(): (boolean, number, number, number)
+	if S.player and S.pos_time == S.real and S.pos_handle == S.player then
+		return true, S.px, S.py, S.pz
+	end
+	local ok, x, y, z = N.coords(S.player)
+	if ok then
+		S.px, S.py, S.pz = x, y, z
+		S.pos_time, S.pos_handle = S.real, S.player
+	end
+	return ok, x, y, z
 end
 
 function N.forward(h: string): (number, number)
@@ -1865,7 +1882,10 @@ end
 function T.release(t: { [string]: any }, handoff: boolean?)
 	local h = t.handle
 	-- A new controller may already have given the ped a task or movement style.
-	if not handoff then
+	-- Don't reset the game's movement, get-up or task flags on untouched passersby.
+	local untouched = t.state == "watch" and t.wounds == 0 and t.limp == 0 and not t.took_control
+		and not t.walk_override and not t.rate_override and not t.limit_override and t.rag_until <= S.now
+	if not handoff and not untouched then
 		if t.limp > 0 and cfg.wounded_walk then
 			N.injured_walk(h, true, t.limp)
 		else
@@ -1877,7 +1897,7 @@ function T.release(t: { [string]: any }, handoff: boolean?)
 	elseif t.rag_until > S.now or t.mount_ko then
 		call("PED::_UNBLOCK_PED_GETUP", "h->", h)
 	end
-	if not handoff or t.took_control then
+	if t.took_control or (not handoff and not untouched) then
 		call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, false)
 		call("PED::SET_PED_KEEP_TASK", "h,b->", h, false)
 		t.took_control = false
@@ -1899,16 +1919,13 @@ end
 -- A normal switch-off protects the released crowd until we leave the area.
 -- A confirmed conflict lasts for the lifetime of this handle.
 T.holds = {} :: { [string]: { external: boolean, base: number? } }
+T.hold_list = {} :: { string }
+T.hold_i = 1
 T.cleanup = {} :: { [string]: any }
 T.next_cleanup = 0
 T.next_sweep = 0
 
-function T.hold(h: string, external: boolean)
-	if external or not T.holds[h] then
-		local t = S.tracked[h]
-		T.holds[h] = {external = external, base = if t then t.base_max else nil}
-	end
-	T.cleanup[h] = nil
+function T.clear_pending(h: string)
 	P.release(h)
 	if P.sn_c == h then P.sn_c = nil end
 	if Scan.sn_h == h then Scan.sn_h = nil end
@@ -1925,31 +1942,88 @@ function T.hold(h: string, external: boolean)
 	end
 end
 
-function T.sweep_holds()
-	if S.real < T.next_sweep or not next(T.holds) then
-		return
+function T.hold(h: string, external: boolean)
+	local hold = T.holds[h]
+	if not hold then
+		local t = S.tracked[h]
+		T.holds[h] = {external = external, base = if t then t.base_max else nil}
+		table.insert(T.hold_list, h)
+	elseif external then
+		hold.external = true
 	end
-	T.next_sweep = S.real + 2
-	local located, px, py = N.coords(S.player)
-	for h, hold in T.holds do
+	T.cleanup[h] = nil
+	T.clear_pending(h)
+end
+
+-- Remove a finished entry by swapping the tail into the cursor. A failed
+-- existence query must not release an NPC still owned by another mod.
+function T.remove_at(list: {string}, i: number)
+	list[i] = list[#list]
+	list[#list] = nil
+end
+
+function T.sweep_holds()
+	if S.real < T.next_sweep or #T.hold_list == 0 then return end
+	local i = T.hold_i
+	local located, px, py = false, 0, 0
+	for _ = 1, 4 do
+		local h = T.hold_list[i]
+		if not h then break end
+		local hold = T.holds[h]
 		local ok, exists = call("ENTITY::DOES_ENTITY_EXIST", "h->b", h)
-		if ok and exists == false then
-			T.holds[h] = nil
-		elseif ok and exists == true and located and not hold.external then
-			-- Another mod may have claimed this NPC while Euphoria was off.
+		local done = ok and exists == false
+		if ok and exists == true and not hold.external then
 			local mx = N.max_health(h)
-			if not finite(mx) or mx <= 0 then continue end
-			if hold.base and mx ~= hold.base then
-				hold.external = true
-				continue
-			end
-			local found, x, y = N.coords(h)
-			-- Beyond the 45 m nearby scan, with room for movement at the edge.
-			if found and (x - px)^2 + (y - py)^2 > 60^2 then
-				T.holds[h] = nil
+			if finite(mx) and mx > 0 then
+				if hold.base and mx ~= hold.base then
+					hold.external = true
+				else
+					if not located then located, px, py = N.coords(S.player) end
+					local found, x, y = N.coords(h)
+					done = located and found and (x - px)^2 + (y - py)^2 > 60^2
+				end
 			end
 		end
+		if done then
+			T.holds[h] = nil
+			T.remove_at(T.hold_list, i)
+		else
+			i += 1
+		end
 	end
+	T.hold_i = if i > #T.hold_list then 1 else i
+	T.next_sweep = S.real + (if i > #T.hold_list then 2 else 0.1)
+end
+
+-- Keep one count per body while it exists. Never scan the entire death
+-- history on the kill path, even in a large shootout.
+function T.sweep_counted()
+	local list = S.counted_list
+	if S.real < S.next_counted or #list == 0 then return end
+	local i = S.counted_i
+	for _ = 1, 4 do
+		local h = list[i]
+		if not h then break end
+		local ok, exists = call("ENTITY::DOES_ENTITY_EXIST", "h->b", h)
+		if ok and exists == false then
+			S.counted[h] = nil
+			T.remove_at(list, i)
+		else
+			i += 1
+		end
+	end
+	S.counted_i = if i > #list then 1 else i
+	S.next_counted = S.real + (if i > #list then 5 else 0.2)
+end
+
+function T.check_despawn(t)
+	local ok, exists = call("ENTITY::DOES_ENTITY_EXIST", "h->b", t.handle)
+	if ok and exists == false then T.forget(t, false, "gone") end
+end
+
+function T.due(h: string, t, slot: number): boolean
+	return t.state ~= "watch" or t.slot == slot or t.mount ~= nil or h == S.melee_target
+		or t.bleed_fast + t.bleed_slow > 0 or t.fall_air or t.broken == "arm" or h == Scan.far_h
 end
 
 -- Keep the actual maximum we installed separate from damage calculations.
@@ -1975,8 +2049,7 @@ function T.check_health(t, hp: number): boolean
 	end
 	local mx = N.max_health(t.handle)
 	if not finite(mx) or mx <= 0 then
-		local ok, exists = call("ENTITY::DOES_ENTITY_EXIST", "h->b", t.handle)
-		if ok and exists == false then T.forget(t, false) end
+		T.check_despawn(t)
 		return false -- no hit processing, cleanup or revival from an unreadable snapshot
 	end
 	if T.health_changed(t, hp, mx) then
@@ -2040,6 +2113,13 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 	local h = t.handle
 	if S.tracked[h] ~= t then return end
 	t.mount = nil
+	if reason == "gone" or reason == "idle" or reason == "zone" then
+		T.clear_pending(h)
+	end
+	if reason == "gone" then
+		S.reject[h], S.revived[h] = nil, nil
+		if S.melee_target == h then S.melee_target = nil end
+	end
 	local external = reason == "external"
 	local alive = restore and N.exists(h) and not N.is_dead(h)
 	local hp, mx
@@ -2078,7 +2158,7 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 	-- A replacement controller already owns the ped. Discard stale state
 	-- without resetting its health, movement, protections or tasks.
 	local replaced = reason == "zone" and (external or not alive)
-	if t.rag_lock and not replaced then F.unlock(t) end
+	if t.rag_lock and not replaced and reason ~= "gone" then F.unlock(t) end
 	if alive and not replaced then
 		if t.hmult then
 			call("PED::_SET_PED_HEADSHOT_DAMAGE_MULTIPLIER", "h,f32->", h, 1.0)
@@ -2176,17 +2256,17 @@ function T.apply_buffer(t: { [string]: any })
 end
 
 function T.track(h: string)
-	if not cfg.enabled or T.holds[h] or T.cleanup[h] or C.blocked(h) then return end
+	if not cfg.enabled or h == S.player or T.holds[h] or T.cleanup[h] or S.corpse_set[h] then return end
+	local rej = S.reject[h]
+	if rej ~= nil and S.now < rej then return end
 	local existing = S.tracked[h]
+	if not existing and S.count >= K.MAX_TRACKED then return end
+	if C.blocked(h) then
+		if existing then T.forget(existing, true, "zone") end
+		return
+	end
 	if existing ~= nil then
 		existing.seen_t = S.now
-		return
-	end
-	if S.count >= K.MAX_TRACKED or h == S.player or S.corpse_set[h] then
-		return
-	end
-	local rej = S.reject[h]
-	if rej ~= nil and S.now < rej then
 		return
 	end
 	local ok_h, human = call("PED::IS_PED_HUMAN", "h->b", h)
@@ -2429,6 +2509,7 @@ function T.track(h: string)
 		prot_ally = false, -- Kill anyone: at your side, left protected
 	}
 	T.measure(t)
+	S.reject[h] = nil
 	S.tracked[h] = t
 	S.count += 1
 	if cfg.kill_anyone then
@@ -2858,7 +2939,7 @@ compat.install({
 -- Finding people: along the crosshair, within arm's reach, around you, in front of your car
 -------------------------------------------------------------------------------------------------
 Scan.buf = buffer.create(16)
--- overlapping points along the crosshair (radius: max(1.5 m, 12% of the distance)), 2 an update
+-- Overlapping points along the crosshair. Aim, melee and vehicle targets have separate scans.
 Scan.RAYS = { 3, 6, 9, 12, 15, 19, 24, 30, 38, 48, 60 }
 Scan.step = 0
 Scan.ring = 0
@@ -2924,12 +3005,10 @@ function Scan.aim()
 	end
 end
 
-function Scan.crosshair()
-	local ok, cx, cy, cz, fx, fy, fz = Scan.cam_ray()
-	if not ok then
-		return
-	end
-	for _ = 1, (if S.weapon_cls == "gun" then 3 else 2) do
+function Scan.crosshair(cx, cy, cz, fx, fy, fz)
+	local probes = if S.weapon_cls == "gun" then 3
+		elseif S.in_vehicle or S.weapon_cls ~= "fist" or S.now - S.melee_t < 1 or S.now - S.shot_t < 1 then 2 else 1
+	for _ = 1, probes do
 		Scan.step = Scan.step % #Scan.RAYS + 1
 		local d = Scan.RAYS[Scan.step]
 		local h = Scan.closest(cx + fx * d, cy + fy * d, cz + fz * d, math.max(1.5, d * 0.12))
@@ -2947,12 +3026,8 @@ Scan.far_h = nil :: string?
 Scan.far_t = -10.0
 Scan.sn_h = nil :: string? -- the person in a sniper's sights (P.catch), near or far
 Scan.sn_t = -10.0
-function Scan.far()
+function Scan.far(cx, cy, cz, fx, fy, fz)
 	if F.wall_ok ~= true or S.weapon_cls ~= "gun" or S.in_vehicle or (S.gun ~= 5 and S.wtick % 2 == 1) then
-		return
-	end
-	local ok, cx, cy, cz, fx, fy, fz = Scan.cam_ray()
-	if not ok then
 		return
 	end
 	local r = if S.gun == 5 then 600 else 250
@@ -3027,9 +3102,11 @@ Scan.nb_tries = 0
 Scan.nb_next = 0.0
 Scan.nb_off = false
 Scan.PAD8 = string.rep("\0", 8)
+Scan.neighbours = table.create(30) :: {string}
 
 function Scan.nb_list(lay: { number }): { string }
-	local out = {}
+	local out = Scan.neighbours
+	table.clear(out)
 	local off, step, size = lay[1], lay[2], lay[3]
 	for i = 0, 29 do
 		local o = off + i * step
@@ -3064,22 +3141,28 @@ function Scan.nearby(): boolean
 		return false
 	end
 	local lay = Scan.nb_layout
-	if lay == nil then
+	local people
+	if lay then
+		people = Scan.nb_list(lay)
+	else
 		for i, l in Scan.NB_LAYOUTS do
-			local known = 0
-			for _, h in Scan.nb_list(l) do
-				if S.tracked[h] ~= nil then
-					known += 1
+			local first
+			people = Scan.nb_list(l)
+			for _, h in people do
+				if S.tracked[h] then
+					if first and h ~= first then
+						Scan.nb_layout = l
+						lay = l
+						log(string.format("finding people: the game's list of people nearby works (layout %d)", i))
+						break
+					end
+					first = h
 				end
 			end
-			if known >= 2 then
-				Scan.nb_layout = l
-				lay = l
-				log(string.format("finding people: the game's list of people nearby works (layout %d)", i))
-				break
-			end
+			if lay then break end
 		end
 		if lay == nil then
+			table.clear(Scan.neighbours)
 			Scan.nb_tries += 1
 			if Scan.nb_tries >= 25 then
 				Scan.nb_off = true
@@ -3088,14 +3171,19 @@ function Scan.nearby(): boolean
 			return false
 		end
 	end
-	for _, h in Scan.nb_list(lay) do
-		if S.count >= K.MAX_TRACKED - 6 then
-			break
-		end
-		if S.tracked[h] == nil and valid(h) and h ~= S.player and N.exists(h) and N.dist(h) < 45 then
+	for _, h in people do
+		local t = S.tracked[h]
+		if t then
+			-- A nearby bystander should not lose and regain the buffer every 25 s.
+			-- Refresh even when the discovery budget is full.
+			if S.now - t.seen_t >= K.FORGET_AFTER_S * 0.5 and N.dist(h) < 45 then t.seen_t = S.now end
+		elseif S.count < K.MAX_TRACKED - 6 and valid(h) and h ~= S.player
+			and not T.holds[h] and not T.cleanup[h] and not S.corpse_set[h]
+			and S.now >= (S.reject[h] or 0) and N.exists(h) and N.dist(h) < 45 then
 			T.track(h)
 		end
 	end
+	table.clear(Scan.neighbours)
 	return true
 end
 
@@ -3131,10 +3219,9 @@ end
 -- the player, every world update: where, firing, fighting, what in hand, in a car?
 function Scan.player()
 	local p = S.player
-	local ok, x, y, z = N.coords(p)
-	if ok then
-		S.px, S.py, S.pz = x, y, z
-	end
+	if S.now - Scan.far_t >= 5 then Scan.far_h = nil end
+	if S.now - Scan.sn_t >= 0.3 then Scan.sn_h = nil end
+	N.player_position()
 	if N.flag("PED::IS_PED_SHOOTING", p) then
 		S.shot_t = S.now
 		if S.gun == 5 and S.now - Scan.sn_t < 0.3 then
@@ -3201,7 +3288,7 @@ function Lab.tick()
 	local i = 1
 	while i <= #Lab.later do
 		local e = Lab.later[i]
-		if S.tracked[e.t.handle] ~= e.t then
+		if S.tracked[e.t.handle] ~= e.t or C.blocked(e.t.handle) then
 			table.remove(Lab.later, i)
 		elseif S.now >= e.at then
 			Rx.maybe(e.t, false, true)
@@ -3218,8 +3305,89 @@ function Lab.tick()
 	end
 end
 
+-- Test requests only live until the next world update. Back must never
+-- turn a menu dismissal into a test on whoever is now under the crosshair.
+Lab.back_until = -1
+Lab.mods_down = false
+Pd.BACK = { "B", 0x308588E6, 0x22A3B800, 0x156F7119 }
+function Lab.back_pressed(): boolean
+	local pin = vise.input.pad_is_down
+	if pin then
+		local ok, down = pcall(pin, "B")
+		if ok and down == true then return true end
+	end
+	local input = UI and UI.input
+	-- The UI kit processes Accept before Back in the same poll. On the
+	-- next tick the menu can already be closed with an action still queued.
+	return (M.open or #M.actions > 0) and input and input.held and input.held("back") or false
+end
+
+-- Some pads are visible only through the game's own menu controls.
+function Lab.game_back(): boolean
+	for i = 2, 4 do
+		local ok, down = call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, Pd.BACK[i])
+		if ok and down == true then return true end
+	end
+	return false
+end
+
+function Lab.cancelled(): boolean
+	if S.real <= Lab.back_until or key_is_down(0x08) then return true end
+	local pressed = vise.input.pad_just_pressed
+	if pressed then
+		local ok, hit = pcall(pressed, "B")
+		if ok and hit == true then return true end
+	end
+	return Lab.game_back()
+end
+
+function Lab.request(source: string): boolean
+	if not cfg.enabled or C.mode or not S.player or M.capturing or M.in_kb
+		or not vise.native.available() or Lab.cancelled() then
+		S.test_requested = false
+		if cfg.log_hits then log("Reaction test cancelled (" .. source .. ")") end
+		return false
+	end
+	S.test_requested, Lab.request_time, Lab.request_player = source, S.real, S.player
+	return true
+end
+
+Lab.next_back_check = 0
+function Lab.input(natives: boolean)
+	if not natives then
+		Lab.mods_down, S.test_requested = false, false
+		return
+	end
+	local back = Lab.back_pressed()
+	-- Only poll game controls for diagnostics when requested. The actual
+	-- test checks the controls again regardless of the logging setting.
+	if cfg.log_hits and not back and not C.mode and S.player and S.real >= Lab.next_back_check then
+		Lab.next_back_check = S.real + 0.03
+		back = Lab.game_back()
+	end
+	if back then
+		if cfg.log_hits and S.real > Lab.back_until then
+			log("Controller B / Back: reaction tests blocked")
+		end
+		Lab.back_until = S.real + 0.20
+		S.test_requested = false
+	end
+	-- Require the keyboard modifiers first. A single remapped button
+	-- producing three simultaneous events is not a deliberate shortcut.
+	local ready = Lab.mods_down
+	Lab.mods_down = not M.open and not M.paused and not M.in_kb and not M.capturing
+		and cfg.enabled and not C.mode and key_is_down(0x11) and key_is_down(0x10)
+	if ready and Lab.mods_down and vise.input.just_pressed("T") and key_is_down(0x54) then
+		Lab.request("Ctrl+Shift+T")
+	end
+end
+
 function Lab.run_test()
-	if C.mode then return end
+	local source = S.test_requested
+	S.test_requested = false
+	if (source ~= "Ctrl+Shift+T" and source ~= "Run test") or C.mode or not cfg.enabled
+		or S.player ~= Lab.request_player or S.real - Lab.request_time > 0.20
+		or M.open or M.paused or M.capturing or M.in_kb or Lab.cancelled() then return end
 	local k = math.clamp(math.floor(cfg.test_kind), 1, #Lab.TESTS)
 	local target = Scan.crosshair_ped()
 	if target ~= nil then
@@ -3231,6 +3399,7 @@ function Lab.run_test()
 		note("Test: aim at a person first")
 		return
 	end
+	log("Reaction test started via " .. source .. " - " .. Lab.TESTS[k])
 	T.shot_dir(t)
 	if t.buffer <= 0 then
 		t.buffer = 1
@@ -3473,7 +3642,7 @@ M.MORE = {
 	spine_on = "A bullet in the spine paralyses the legs: they drop at once and can't stand up again while you are near. They can still move their arms, cry and crawl.",
 	sucker_chance = "Hit someone in the head who isn't fighting you yet: with this chance that first punch drops them out cold. From behind it is 1.5 times as likely.",
 	survive_chance = "A shot that takes all their health: with this chance they go down alive (lying there, crying, maybe crawling) instead of dying at once.",
-	test_kind = "Every reaction of the mod can be played on demand. Pick one here, aim at a person and press Run test, or press Ctrl+Shift+T in game without opening the menu.",
+	test_kind = "Pick a reaction, aim at someone and select Run test. Outside the menu, hold Ctrl and Shift before tapping T. Back cancels pending tests.",
 	trail_max = "Each bleeding person leaves at most this many drops. Drops never land on top of each other and only so many lie around one place, so the game stays smooth where people bled.",
 	vise_menu = "New in v7.3.3, and back from v6: VISE's overlay (VISE's own key opens it: Insert as standard) shows an Agii's Euphoria window with every setting, tab by tab, in sections that fold, with a ? beside each setting for its text. Its own Window tab sets how big it opens. The game keeps running while it is open, so you can change something and watch what it does. Changes save like here, and this menu shows them the next time it opens.",
 	w_shock = "Frozen in shock: they stand still, a hand pressed on the wound, staring at it, screaming for help or in pain, until the knees give out.",
@@ -4022,10 +4191,9 @@ local TABS: { { any } } = {
 		Tg("kill_allies", "Allies too", "Kill anyone also counts people at your side.\n**On:** they can die too.\n**Off:** they stay safe."),
 		Tg("guns_anywhere", "Guns anywhere", "A try: keeps your weapon choice on where the game turns it off.\n**On:** it tries.\n**Off:** the game decides."),
 		Hd("Test"),
-		Ch("test_kind", "Test", Lab.TESTS, nil, "A reaction to try. Pick one, aim at someone, then press Run test (or Ctrl+Shift+T)."),
+		Ch("test_kind", "Test", Lab.TESTS, nil, "Pick a reaction, aim and select Run test. In gameplay, hold Ctrl and Shift, then tap T."),
 		Ac("Run test", function()
-			M.close_page()
-			S.test_requested = true
+			if Lab.request("Run test") then M.close_page() end
 		end, "Closes the menu and plays the reaction picked above on the person you aim at."),
 		Tg("log_hits", "Log hits", "Writes every hit and reaction into vise.log.\n**On:** for bug reports.\n**Off:** a short log."),
 		Hd("Stats"),
@@ -5040,7 +5208,7 @@ Pd.FAM = {
 	{ "left", 0xAD7FCC5B, 0x1AF81D9E, 0xA65EBAB4 },
 	{ "right", 0x65F9EC5B, 0x82A9B758, 0xDEB34313 },
 	{ "A", 0x43DBF61F, 0x37933367, 0xC7B5340A },
-	{ "B", 0x308588E6, 0x22A3B800, 0x156F7119 },
+	Pd.BACK,
 	{ "LB", 0xCBD5B26E, 0xE624C062, 0xE885EF16 },
 	{ "RB", 0x110AD1D2, 0x91E9231C, 0x17BEC168 },
 }
@@ -5355,6 +5523,9 @@ if not vise.native.available() then
 	log("natives unavailable; the mod stays idle")
 end
 
+-- A callback may replace a record (revive) or remove it mid-update. Only
+-- visit the original record once and reuse the storage on the next frame.
+T.work = table.create(K.MAX_TRACKED) :: {any}
 local function release_all(reason: string?)
 	-- Discard old retries before releasing live records. Nothing may write
 	-- these snapshots on a later tick, re-enable or unload.
@@ -5369,6 +5540,8 @@ local function release_all(reason: string?)
 		end
 	end
 	table.clear(S.tracked)
+	table.clear(T.work)
+	table.clear(Scan.neighbours)
 	S.count = 0
 	S.shot_t, S.melee_t, S.next_weapon = -99, -99, 0
 	S.melee_target = nil
@@ -5401,6 +5574,7 @@ local function world_update()
 		return -- the world waits, and so do the people in it
 	end
 	T.sweep_holds()
+	T.sweep_counted()
 	local okg, errg = pcall(Rl.guns)
 	if not okg then
 		log_once("guns_anywhere", "guns anywhere failed: " .. tostring(errg))
@@ -5408,8 +5582,11 @@ local function world_update()
 	-- the person you aim at first, then along the crosshair, within reach and around you (every
 	-- update with a gun out or right after shooting: watched before the shot lands)
 	Scan.aim()
-	Scan.crosshair()
-	Scan.far()
+	local cam, cx, cy, cz, fx, fy, fz = Scan.cam_ray()
+	if cam then
+		Scan.crosshair(cx, cy, cz, fx, fy, fz)
+		Scan.far(cx, cy, cz, fx, fy, fz)
+	end
 	Scan.melee()
 	local okn, listed = pcall(Scan.nearby)
 	if not okn then
@@ -5422,7 +5599,6 @@ local function world_update()
 	Scan.road()
 
 	if S.test_requested then
-		S.test_requested = false
 		Lab.run_test()
 	end
 	local okl, errl = pcall(Lab.tick)
@@ -5431,17 +5607,17 @@ local function world_update()
 		table.clear(Lab.later)
 	end
 
-	-- copy the keys first: an update can remove entries
-	local list = {}
-	for h, _ in S.tracked do
-		table.insert(list, h)
-	end
+	local list = T.work
 	local odd = S.wtick % 2
-	for _, h in list do
-		local t = S.tracked[h]
+	for h, t in S.tracked do
 		-- quiet people every other update, everyone else every update (falling: every update)
-		if t ~= nil and (t.state ~= "watch" or t.mount or h == S.melee_target or t.slot == odd or t.bleed_fast + t.bleed_slow > 0 or t.fall_air
-			or t.broken == "arm" or h == Scan.far_h) then
+		if T.due(h, t, odd) then
+			table.insert(list, t)
+		end
+	end
+	for _, t in list do
+		local h = t.handle
+		if S.tracked[h] == t then
 			t.dtw = S.now - t.last_upd
 			t.last_upd = S.now
 			local ok, err = pcall(U.ped, t)
@@ -5453,6 +5629,7 @@ local function world_update()
 			end
 		end
 	end
+	table.clear(list)
 	B.update_corpses()
 	local okr, errr = pcall(Rx.update)
 	if not okr then
@@ -5471,6 +5648,9 @@ local function world_update()
 			if S.now >= until_t then
 				S.reject[h] = nil
 			end
+		end
+		for h, at in S.revived do
+			if S.now - at >= 60 then S.revived[h] = nil end
 		end
 	end
 end
@@ -5522,9 +5702,6 @@ vise.on_tick(function(dt)
 			pending_save = true
 			note(if cfg.enabled then "Agii's Euphoria ON" else "Agii's Euphoria OFF", if cfg.enabled then "green" else "off")
 		end
-		if vise.input.just_pressed("T") and vise.input.is_down("CTRL") and vise.input.is_down("SHIFT") then
-			S.test_requested = true
-		end
 	end
 
 	if natives then
@@ -5534,6 +5711,7 @@ vise.on_tick(function(dt)
 	else
 		C.suspend_notice()
 	end
+	Lab.input(natives)
 	M.run_actions()
 
 	if UI ~= nil then
@@ -5576,6 +5754,10 @@ vise.on_tick(function(dt)
 		end
 	end
 
+	if M.open or M.paused or M.capturing or M.in_kb or not natives then
+		S.test_requested = false
+		Lab.mods_down = false
+	end
 	if not natives then
 		return
 	end
