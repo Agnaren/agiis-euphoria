@@ -73,7 +73,7 @@ local function noHealthWrites()
 end
 local function onlyVisualCalls()
     for k in calls do
-        if not (string.find(k,"::GET_",1,true) or string.find(k,"::IS_",1,true)
+        if not (string.find(k,"::GET_",1,true) or string.find(k,"::IS_",1,true) or string.find(k,"::_IS_",1,true)
             or k=="PLAYER::PLAYER_PED_ID" or k=="PLAYER::_GET_CURRENT_PLAYER_ID" or k=="ENTITY::DOES_ENTITY_EXIST"
             or k=="PED::APPLY_PED_DAMAGE_PACK"
             or k=="GRAPHICS::_ADD_BLOOD_POOL_AT_COORDS_WITH_PARAMS" or k=="GRAPHICS::_ADD_BLOOD_POOL_AT_COORDS") then
@@ -520,4 +520,137 @@ for _,case in {"custom","target","queue","idle"} do
         check("Remote handoff before processing - "..case,not a.S.tracked[ped] and p.hp==960 and p.mx==960)
     end
 end
+
+-- Story missions and cutscenes --------------------------------------------------------------------------
+local absent={installed=false,loaded=false,venues=""}
+local function said(p,words)
+    local n=0
+    for _,l in p.logs do if string.find(l,words,1,true) then n+=1 end end
+    return n
+end
+local function storyStart(mode,story)
+    local p
+    vise.story=story or {is_mission_active=function()
+        if p and p.busy then return nil,"unavailable" end
+        return p~=nil and p.mission==true
+    end}
+    local a
+    a,p=start(0,0,1,nil,absent)
+    a.cfg.missions,a.cfg.kill_anyone=mode or a.cfg.missions,false
+    p.logs={}
+    vise.log=function(s) table.insert(p.logs,s) end
+    replies["ANIMSCENE::_IS_CUTSCENE_PLAYING"]=function() return p.scene==true end
+    replies["CAMERA::IS_GAMEPLAY_CAM_RENDERING"]=function() return p.scene~=true or p.normalView==true end
+    replies["ENTITY::IS_ENTITY_A_MISSION_ENTITY"]=function(h) return h==ped and p.theirs==true end
+    tick(8)
+    return a,p
+end
+do
+    local a,p=storyStart()
+    check("Free roam runs as always",not a.C.mode and a.S.tracked[ped] and p.hp==100960)
+    p.mission=true
+    tick(6)
+    check("A mission starts: the mod rests and hands everyone back",a.C.mode=="pause" and a.S.count==0
+        and p.hp==960 and p.mx==960)
+    check("The menu says why",a.C.info("compat_state")=="Paused" and a.C.info("compat_area")=="Mission")
+    check("One note about it",string.find(a.S.note_text,"rests during the mission",1,true)~=nil)
+    table.clear(calls)
+    p.hp=0
+    tick(20)
+    check("Someone the mission wants down stays down",noHealthWrites() and onlyVisualCalls() and a.S.count==0)
+    p.hp,p.scene=960,true
+    a.S.note_text=""
+    tick(6)
+    check("A cutscene inside it changes nothing",a.C.mode=="pause" and a.C.info("compat_area")=="Cutscene")
+    p.scene=false
+    tick(6)
+    check("And brings no second note",a.C.info("compat_area")=="Mission" and a.S.note_text=="")
+    p.busy=true
+    tick(8)
+    check("VISE too busy to answer for a moment: still the mission",a.C.mode=="pause" and a.C.info("compat_area")=="Mission")
+    p.busy=false
+    p.mission=false
+    tick(8)
+    check("After the mission everyone is watched again",not a.C.mode and a.S.tracked[ped] and p.hp==100960
+        and a.S.note_text=="Euphoria normal reactions restored")
+end
+do
+    local a,p=storyStart()
+    a.S.note_text=""
+    p.scene=true
+    tick(6)
+    check("A cutscene outside a mission pauses the mod without a word",a.C.mode=="pause" and p.hp==960 and a.S.note_text=="")
+    tick(400)
+    check("However long it takes",a.C.mode=="pause" and p.hp==960 and said(p,"the mod goes on")==0)
+    p.scene=false
+    tick(8)
+    check("And it goes on after it",not a.C.mode and a.S.tracked[ped]~=nil and a.S.note_text=="")
+    check("The log tells both",said(p,"cutscene: one is playing")==1 and said(p,"cutscene: over after")==1)
+end
+do
+    -- the game says "cutscene" while you just walk around
+    local a,p=storyStart()
+    p.scene,p.normalView=true,true
+    tick(6)
+    check("A cutscene with the normal camera pauses it at first",a.C.mode=="pause")
+    local seconds=a.S.real
+    while a.C.mode and a.S.real-seconds<30 do tick(1) end
+    check("But not for longer than about five seconds",not a.C.mode and a.S.real-seconds<6.5)
+    tick(8)
+    check("People are watched again",a.S.tracked[ped]~=nil and p.hp==100960 and said(p,"the normal camera is still on")==1)
+    tick(200)
+    check("It stays that way",not a.C.mode and said(p,"cutscene: one is playing")==1)
+    p.scene=false
+    tick(8)
+    p.scene,p.normalView=true,false
+    tick(40)
+    check("A real one after it still pauses the mod",a.C.mode=="pause" and p.hp==960)
+    p.scene=false
+    tick(8)
+    for _=1,60 do
+        p.scene=true tick(3)
+        p.scene=false tick(3)
+    end
+    check("A flickering answer doesn't fill the log",said(p,"cutscene:")<=90 and not a.C.mode)
+end
+do
+    local a,p=storyStart(2)
+    p.mission=true
+    tick(8)
+    check("Spare story people: the others still react",not a.C.mode and a.S.tracked[ped] and p.hp==100960)
+    p.theirs=true
+    tick(40)
+    check("Someone the mission brought is left alone",not a.C.mode and not a.S.tracked[ped] and p.hp==960 and p.mx==960)
+    table.clear(calls)
+    a.N.ragdoll(ped,1,500,15000)
+    a.P.queue(ped,10,10,10,10,10,10)
+    tick(20)
+    check("Nothing of the mod reaches them",noHealthWrites() and not calls["PED::_REQUEST_RAGDOLL_FOR_PED"] and #a.S.pushes==0)
+    p.mission=false
+    tick(8)
+    check("After the mission they count again",a.S.tracked[ped] and p.hp==100960)
+end
+do
+    local a,p=storyStart(3)
+    p.mission,p.theirs=true,true
+    tick(8)
+    check("Stay on: missions change nothing",not a.C.mode and a.S.tracked[ped] and p.hp==100960)
+    p.scene=true
+    tick(6)
+    check("But cutscenes still pause it",a.C.mode=="pause" and p.hp==960)
+end
+do
+    local a,p=storyStart(1,{})
+    p.mission=true
+    tick(80)
+    check("An older VISE without the mission check: said once, and the mod runs",not a.C.mode and a.S.tracked[ped]~=nil
+        and said(p,"can't tell when one runs")==1)
+    p.scene=true
+    tick(6)
+    check("Cutscenes work there too",a.C.mode=="pause")
+    a,p=storyStart(1,{is_mission_active=function() error("no") end})
+    tick(80)
+    check("A mission check that fails doesn't stop the mod",not a.C.mode and a.S.tracked[ped]~=nil)
+end
+vise.story=nil
 print(passed,"compatibility checks passed")

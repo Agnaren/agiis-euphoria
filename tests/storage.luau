@@ -49,7 +49,10 @@ a.cfg.blood_on, a.cfg.enabled = false, false
 check("Manual save confirms both false values", saveNow(a) == "Settings saved" and same(a.store.decode(data.cfg), a.cfg))
 a = fresh(data)
 check("Saved false values survive a reload", not a.cfg.blood_on and not a.cfg.enabled and not a.store.blocked)
-local priorConfig=string.gsub(data.cfg,"mount_fatal=[^;]+;","")
+-- Files from before 7.5.5 don't say how many settings they hold.
+local NEW={"mount_fatal","hurt_s","drip_every","drip_for","missions"} -- settings added after v7.5.2
+local priorConfig=string.gsub(data.cfg,";_r=%d+;_n=%d+$","")
+for _,k in NEW do priorConfig=string.gsub(priorConfig,k.."=[^;]+;","") end
 a=fresh({cfg_version=10,cfg=priorConfig})
 callbacks.tick(0.1)
 check("A pre-finisher v10 config keeps its switches and file",not a.store.blocked and not a.cfg.enabled
@@ -61,6 +64,23 @@ check("Zero fatal chance survives reload",a.cfg.mount_fatal==0 and not a.store.b
 local partial=string.gsub(priorConfig,"gun_damage=[^;]+;","")
 a=fresh({cfg_version=10,cfg=partial})
 check("An older config still requires every pre-existing setting",a.store.blocked)
+
+-- A later version adds a setting: a file saved by this one has to stay usable.
+local saved=#a.keys+1 -- and the number of the standards they come from
+check("The file says how many settings it holds",string.find(seed.cfg,";_n="..saved.."$")~=nil)
+local beforeNew=string.gsub(string.gsub(seed.cfg,"gun_damage=[^;]+;",""),"_n=%d+","_n="..saved-1)
+beforeNew=string.gsub(beforeNew,"blood_on=true","blood_on=false")
+a=fresh({cfg_version=10,cfg=beforeNew})
+check("A setting the file doesn't know yet starts at its default",not a.store.blocked and not a.cfg.blood_on
+    and a.cfg.gun_damage==a.defaults.gun_damage)
+a.cfg.gun_damage=1.5
+check("And everything saves again",saveNow(a)=="Settings saved" and a.store.decode(data.cfg).gun_damage==1.5
+    and string.find(data.cfg,";_n="..saved.."$")~=nil)
+for _,cut in {string.sub(seed.cfg,1,#seed.cfg//2),string.gsub(seed.cfg,"gun_damage=[^;]+;",""),
+    string.gsub(seed.cfg,"_n=%d+","_n=")} do
+    a=fresh({cfg_version=10,cfg=cut})
+    check("A cut-off file is never overwritten",a.store.blocked and saveNow(a)~="Settings saved" and data.cfg==cut)
+end
 
 -- Exercise the Save now menu callback, delayed retries and the last attempt on unload.
 a = fresh(seed)

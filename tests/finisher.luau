@@ -1,7 +1,7 @@
 -- Exercise the packaged menu, damage calculation and tick handlers with simulated native results.
 local function boot()
 -- INSERT SCRIPT
-    return {cfg=cfg, S=S, M=M, F=F, T=T, H=H, C=C, K=K, Sv=Sv, U=U}
+    return {cfg=cfg, S=S, M=M, F=F, T=T, H=H, C=C, K=K, Sv=Sv, U=U, Wp=Wp, W=W}
 end
 local passed = 0
 local function check(name, ok)
@@ -25,12 +25,18 @@ do
     check("Headshots keep full damage",damage("head",100)==100)
     local function shots() return math.ceil(150/damage("body",40)) end
     check("Isolated 150 HP example takes nine equal 40-point body hits",shots()==9)
-    a.M.load_preset(1)
-    check("Realistic retains its shot values",damage("body",100)==80 and damage("arm",100)==60)
-    a.M.load_preset(2)
-    check("Cinematic retains its shot values",damage("body",100)==50 and damage("leg",100)==40 and shots()==8)
-    a.M.load_preset(3)
-    check("Brutal retains its shot values",damage("body",100)==40 and damage("arm",100)==35 and shots()==10)
+    local function pistol(zone)
+        local hit={cls="gun", zone=zone, raw=100, dmg=100, wm=a.Wp.mult(1)}
+        return 200-a.H.scale({handle=opponent},hit,100)
+    end
+    check("A Standard pistol does 39 of 100 to the body",pistol("chest")==39)
+    for i,want in {64,41,32} do
+        a.M.load_preset(i)
+        check("Preset "..i.." changes the gun and not the general damage",pistol("chest")==want
+            and a.cfg.gun_damage==0.46 and a.cfg.limb_damage==0.38 and shots()==9)
+    end
+    check("Brutal keeps every gun under Standard",a.cfg.pi_body<0.85 and a.cfg.sm_body<0.8 and a.cfg.ri_body<1.1
+        and a.cfg.sg_body<1.3 and a.cfg.sn_body<2 and a.cfg.pi_head<0.8)
     a.cfg.blood_amount=0.97
     local before=table.clone(a.cfg)
     local function click(label)
@@ -42,9 +48,9 @@ do
         error("Missing action "..label)
     end
     click("Standard shot damage")
-    before.gun_damage, before.limb_damage=0.46,0.38
+    before.pi_body,before.sm_body,before.ri_body,before.sg_body,before.sn_body,before.ot_body=0.85,0.8,1.1,1.3,2,1
     for key,value in before do assert(a.cfg[key]==value,key) end
-    check("Shots shortcut changes just two values",shots()==9 and a.cfg.blood_amount==0.97)
+    check("Shots shortcut puts only the damage back",shots()==9 and a.cfg.blood_amount==0.97)
     click("Standard (defaults)")
     check("Full Standard preset restores all gameplay defaults",a.cfg.gun_damage==0.46
         and a.cfg.limb_damage==0.38 and a.cfg.blood_amount~=0.97 and a.cfg.ground_fight)
@@ -239,6 +245,7 @@ do
         buffer.writeu32(out,0,0x34C53E77)
         return true
     end
+    tick(3)
     hit(p,15)
     check("Two ordinary punches use the logged 150 to 144 to 138 HP scale",p.hp==100138 and not t.mount)
     p.flat,p.paired,p.seat=true,true,0.54

@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Combat tracking never owns the visual observers.
-local Compat = {version = "7.5.4"}
+local Compat = {version = "7.5.6"}
 local EVENT = "agiis_euphoria.compat.v1"
 local DETECTOR = "agiis_euphoria.detector.v1"
 
@@ -11,6 +11,8 @@ local defaults = {
 	{name="Under the Causeway", x=305.6, y=-1510.1, z=0.4, radius=40},
 }
 local pending = {name="Checking mods"}
+local mission = {name="Mission", story=true}
+local cutscene = {name="Cutscene", story=true}
 local unreadable = {name="Waiting for position"}
 local function number(n, bound)
 	return type(n) == "number" and math.abs(n) <= bound
@@ -84,6 +86,172 @@ local function decodeHandle(hex)
 	return (string.gsub(hex,"%x%x",function(pair) return string.char(assert(tonumber(pair,16))) end))
 end
 
+-- The settings as files. The plugin keeps them in mods/AgiisEuphoria: settings.json is always a copy of
+-- the settings as they are now, and every save in the menu has its own file in Saves. A file someone puts
+-- in there becomes a save. VISE's storage stays the real thing: without the plugin only the files are missing.
+local ASK = "agiis_euphoria.files.v1"
+local ANSWER = "agiis_euphoria.files.answer.v1"
+local FOLDER = "mods/AgiisEuphoria"
+
+local function settingsFiles(ctx)
+	local S,Sv,Store,M,K=ctx.S,ctx.Sv,ctx.Store,ctx.M,ctx.K
+	local note,log=ctx.note,ctx.log
+	local Files={}
+	local requests,answers={},{}
+	local ready,failed,changed,looking,byHand=false,false,false,false,false
+	local fresh,nextCopy,from=ctx.fresh==true,0,nil
+	local added,unread,spared,full={},{},{},nil
+
+	-- VISE takes at most 4 KB in one text of an event.
+	local function pieces(text)
+		local list={}
+		for i=1,#text,4000 do table.insert(list,string.sub(text,i,i+3999)) end
+		return list
+	end
+
+	local function joined(p)
+		if type(p.cfg)~="table" then return "" end
+		for _,piece in p.cfg do if type(piece)~="string" then return "" end end
+		return table.concat(p.cfg)
+	end
+
+	local function ask(op,name,text)
+		if #requests<64 then
+			table.insert(requests,{op=op,name=name,version=Compat.version,id=from,cfg=if text then pieces(text) else nil})
+		end
+	end
+
+	local function look()
+		if looking then return end -- the numbers of its files only hold until the next look
+		looking,full=true,nil
+		table.clear(added)
+		table.clear(unread)
+		table.clear(spared)
+		ask("look")
+	end
+
+	local function same(a,b)
+		for _,k in ctx.keys do if not ctx.same(a[k],b[k]) then return false end end
+		return true
+	end
+
+	-- One file of the Saves folder. A name we don't have is a new save. A name we do have with other
+	-- settings in it (a friend's, or changed by hand) comes in next to ours, so nothing gets lost.
+	local function take(p)
+		local name=Sv.clean(if type(p.name)=="string" then p.name else "")
+		if name=="" then name="Imported" end
+		local values,_,rev=Store.decode(joined(p),true)
+		if not values then
+			table.insert(unread,name)
+			return
+		end
+		local i=Sv.index(name)
+		if i then
+			local ok,mine=Store.read("save:"..Sv.names[i])
+			mine=if ok then Store.decode(mine,true) else nil
+			if mine and same(mine,values) then return end
+			local base,n=string.sub(string.match(name,"^(.-) %d+$") or name,1,17),2
+			while Sv.index(base.." "..n) do n+=1 end
+			name=base.." "..n
+		end
+		local parts={}
+		for _,k in ctx.keys do
+			if values[k]~=nil then table.insert(parts,k.."="..tostring(values[k])) end
+		end
+		table.insert(parts,"_r="..rev)
+		from=p.id
+		if Sv.change(name,table.concat(parts,";")) then
+			table.insert(added,name)
+		else
+			full=name
+			if i then spared[Sv.names[i]]=true end -- no room for it: leave the file as it is
+		end
+		from=nil
+	end
+
+	local function looked()
+		for _,name in Sv.names do
+			local ok,text=Store.read("save:"..name)
+			if ok and type(text)=="string" and not spared[name] then ask("save",name,text) end
+		end
+		local msg
+		if #added>0 then
+			M.rows_changed()
+			msg=if #added==1 then "New save from a file: "..added[1] else #added.." new saves from files"
+		elseif full then msg="No room for "..full..": delete a save, then look again"
+		elseif byHand and #unread>0 then msg="Can't read "..unread[1]..": no settings of this mod in it"
+		elseif byHand then msg="No new files in "..FOLDER.."/Saves" end
+		if msg then note(msg) end
+		log(string.format("files: %d saves in %s/Saves, %d new, %d unreadable%s",#Sv.names,FOLDER,#added,#unread,
+			if #unread>0 then " ("..table.concat(unread,", ")..")" else ""))
+		looking,byHand=false,false
+	end
+
+	-- Fight Club's detector says every two seconds that the plugin is there.
+	function Files.hello()
+		if ready then return end
+		ready=true
+		-- No settings at all (VISE's folder was deleted): the copy brings them back.
+		if fresh then ask("restore") else changed=true end
+		look()
+	end
+
+	function Files.changed()
+		changed=true
+	end
+
+	-- A save was written, or deleted if there's no text.
+	function Files.save(name,text)
+		if not text then ask("delete",name) elseif ready then ask("save",name,text) end
+	end
+
+	function Files.look()
+		if not ready then
+			note("Files need plugins/AgiisCompatibility.asi from the same ZIP")
+		else
+			byHand=true
+			look()
+		end
+	end
+
+	function Files.info()
+		if not ready then return if S.real<8 then "Starting" else "Plugin missing" end
+		return if failed then "Can't write files" else FOLDER
+	end
+
+	-- One answer or one request a tick.
+	function Files.tick()
+		if not ready then return end
+		local p=table.remove(answers,1)
+		if p then
+			if p.op=="file" then take(p)
+			elseif p.op=="looked" then looked()
+			elseif p.op=="settings" and fresh then
+				fresh,changed=false,true
+				local text=joined(p)
+				if text~="" and ctx.unpack(text,true)>0 then M.after_load("Your settings are back, from "..FOLDER) end
+			elseif p.op=="wrote" then
+				failed=p.ok~=true
+				if failed then ctx.log_once("files","files: can't write in "..FOLDER..", settings and saves are only in VISE's storage") end
+			end
+			return
+		end
+		if changed and not fresh and #requests==0 and S.real>=nextCopy then
+			changed,nextCopy=false,S.real+2
+			ask("settings",nil,ctx.pack())
+		end
+		local request=table.remove(requests,1)
+		if request then pcall(ctx.events.emit,ASK,request) end
+	end
+
+	if ctx.events and type(ctx.events.on)=="function" then
+		pcall(ctx.events.on,ANSWER,function(p)
+			if type(p)=="table" and #answers<128 then table.insert(answers,p) end
+		end)
+	end
+	return Files
+end
+
 function Compat.install(ctx)
 	local C,S,cfg=ctx.C,ctx.S,ctx.cfg
 	local N,B,T,Scan=ctx.N,ctx.B,ctx.T,ctx.Scan
@@ -97,6 +265,10 @@ function Compat.install(ctx)
 	local nextNotice,nextCheck,readyAt=0,0,nil
 	local lastPlayer,lastCharacter,reportedFile=nil,nil,false
 	local waitingForEnable=false
+	C.files=settingsFiles(ctx)
+	local nextStory,inMission,inScene,noted=0,false,false,false
+	local storyPeople,storyMiss={},0
+	local scene,scenesSeen=nil,0
 	C.effects=0
 
 	local function announce(name)
@@ -203,6 +375,7 @@ function Compat.install(ctx)
 	local function discovery(p)
 		if type(p)~="table" or type(p.installed)~="boolean" or type(p.loaded)~="boolean"
 			or type(p.venues)~="string" or #p.venues>16384 then return end
+		if p.files==true then C.files.hello() end
 		if p.loaded and not p.installed then return end
 		if detected==true and not p.installed then return end
 		if detected==p.installed and loaded==p.loaded and previousRows==p.venues then return end
@@ -289,6 +462,67 @@ function Compat.install(ctx)
 		return nil
 	end
 
+	-- A cutscene has a camera of its own. When the game says one is playing and the normal camera stays on
+	-- for five seconds, you're simply playing, and the mod goes on. vise.log says so each time (the first
+	-- 40 of a session): a pause without a word looks just like a mod that doesn't work.
+	local function lookAtScene()
+		local ok,playing=call("ANIMSCENE::_IS_CUTSCENE_PLAYING","->b")
+		local say=if scenesSeen<=40 then log else function() end
+		if not ok or playing~=true then
+			if scene then say(string.format("cutscene: over after %.0f s",S.real-scene.since)) end
+			scene=nil
+		elseif not scene then
+			scene={since=S.real,normal=0}
+			scenesSeen+=1
+			if scenesSeen<=40 then log("cutscene: one is playing, the mod rests") end
+		elseif scene.normal<10 then
+			local okCamera,normal=call("CAMERA::IS_GAMEPLAY_CAM_RENDERING","->b")
+			scene.normal=if okCamera and normal==true then scene.normal+1 else 0
+			if scene.normal==10 then say("cutscene: the normal camera is still on, so the mod goes on") end
+		end
+		inScene=scene~=nil and scene.normal<10
+	end
+
+	-- The story. A mission waits for its people to do what it planned: to fall, to lose a fight, to play a
+	-- scene. Hidden health and our reactions get in the way of that, so the mod rests until it's over.
+	-- The game's own mission switch comes from VISE. Without an answer for five seconds (an older VISE, a
+	-- game version it doesn't know) only cutscenes count; a single miss changes nothing.
+	local function lookAtStory()
+		if S.real<nextStory or not S.player then return end
+		nextStory=S.real+0.5
+		lookAtScene()
+		local was=inMission
+		local story=ctx.story
+		local ok,running=false,nil
+		if type(story)=="table" and type(story.is_mission_active)=="function" then ok,running=pcall(story.is_mission_active) end
+		if ok and type(running)=="boolean" then
+			inMission,storyMiss=running,0
+		else
+			storyMiss+=1
+			if storyMiss==10 then
+				inMission=false
+				log("missions: this VISE can't tell when one runs, only cutscenes pause the mod")
+			end
+		end
+		if inMission~=was then
+			table.clear(storyPeople)
+			if not inMission then noted=false end
+			log(if not inMission then "missions: over" elseif cfg.missions==1 then "missions: one is running, the mod rests"
+				elseif cfg.missions==2 then "missions: one is running, its people are left alone" else "missions: one is running, the mod stays on")
+		end
+	end
+
+	-- 'Spare story people': is this someone the running mission brought? (looked at every few seconds)
+	local function fromStory(h)
+		local seen=storyPeople[h]
+		if not seen or S.real>=seen.again then
+			local ok,his=call("ENTITY::IS_ENTITY_A_MISSION_ENTITY","h->b",h)
+			seen={yes=ok and his==true,again=S.real+3}
+			storyPeople[h]=seen
+		end
+		return seen.yes
+	end
+
 	local function aliveZone(v)
 		if not v then return false end
 		if v.key then return requests[v.key] and requests[v.key].kind=="zone" end
@@ -298,6 +532,9 @@ function Compat.install(ctx)
 	local function locate()
 		local pause = refresh()
 		if pause then return "pause",pause end
+		lookAtStory()
+		if inScene then return "pause",cutscene end
+		if inMission and cfg.missions==1 then return "pause",mission end
 		if #clubs==0 and count==0 then return nil,nil end
 		-- Do not touch a custom fight before the detector's first broadcast.
 		if listening and detected==nil and S.real<4 then return "pause",pending end
@@ -323,9 +560,10 @@ function Compat.install(ctx)
 	function C.blocked(h)
 		if C.mode or protected[h] then return true end
 		if cache[h]~=nil then return cache[h] end
-		if #clubs==0 and count==0 then return false end
+		local story=inMission and cfg.missions==2 and fromStory(h)
+		if not story and #clubs==0 and count==0 then return false end
 		local known,x,y,z = N.coords(h)
-		local result = not known or findArea(x,y,z,10)~=nil
+		local result = story or not known or findArea(x,y,z,10)~=nil
 		cache[h]=result
 		return result
 	end
@@ -424,13 +662,19 @@ function Compat.install(ctx)
 						note(candidate.name.." - Euphoria blood only")
 						log(string.format("Ring %.2f %.2f %.2f, entry %.0f m, tracked %d",
 							candidate.x,candidate.y,candidate.z,candidate.radius,S.count))
+					elseif candidate==cutscene or (not mode and zone==cutscene) then
+						-- no words over a scene
+					elseif candidate==mission then
+						if not noted then note("Euphoria rests during the mission  -  Main > In missions") end
+						noted=true
 					elseif mode=="pause" then note("Euphoria paused by "..candidate.name)
 					elseif zone~=pending and zone~=unreadable then note("Euphoria normal reactions restored") end
 				end
 			end
 			C.mode,zone=mode,candidate
 		end
-		if C.mode or not cfg.enabled or (#clubs==0 and count==0) then return end
+		local story=inMission and cfg.missions==2
+		if C.mode or not cfg.enabled or (#clubs==0 and count==0 and not story) then return end
 		-- Menu drawing can run at 240 Hz. Check the player every frame, but
 		-- only rescan the crowd when it can act or a mod requests protection.
 		if not worldDue and count==0 then return end
@@ -473,6 +717,7 @@ function Compat.install(ctx)
 		["PED::GET_PED_BONE_COORDS"]=true, ["PED::GET_CLOSEST_PED"]=true,
 		["PED::IS_PED_A_PLAYER"]=true, ["PED::IS_PED_HUMAN"]=true,
 		["PED::GET_MELEE_TARGET_FOR_PED"]=true, ["PAD::IS_CONTROL_PRESSED"]=true,
+		["ANIMSCENE::_IS_CUTSCENE_PLAYING"]=true,
 	}
 	local blood = {
 		["PED::APPLY_PED_DAMAGE_PACK"]=true,
@@ -484,8 +729,10 @@ function Compat.install(ctx)
 	end
 	function C.tick()
 		notify()
+		C.files.tick()
 		if C.mode and cfg.enabled and not ctx.M.was_enabled and zone and zone~=pending and zone~=unreadable then
-			note(if C.mode=="blood" then zone.name.." - Euphoria blood only" else "Euphoria paused by "..zone.name)
+			note(if C.mode=="blood" then zone.name.." - Euphoria blood only"
+				elseif zone.story then "Euphoria rests: "..string.lower(zone.name) else "Euphoria paused by "..zone.name)
 		end
 		-- Establish a new baseline after a disabled interval. Hits that took
 		-- place while off must never be replayed when the switch is restored.

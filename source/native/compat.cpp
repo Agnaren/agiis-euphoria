@@ -1,27 +1,31 @@
-// Agii's Euphoria. VISE 1.3+ event publisher, no game natives or hooks.
-// Read two fixed paths relative to VISE. Never load or call the other mod.
+// Agii's Euphoria. VISE 1.3+ plugin without game natives or hooks. It does two things for the script:
+// it says whether Fight Club is installed and where its rings are (never loading or calling that mod),
+// and it keeps the settings and saves as files (settings_files.hpp).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <vise.h>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <string_view>
+#include "settings_files.hpp"
 
 namespace {
 namespace fs = std::filesystem;
 constexpr char kEvent[] = "agiis_euphoria.detector.v1";
 constexpr wchar_t kFightClub[] = L"fight_club.dll";
-constexpr size_t kFileLimit = 65536;
+constexpr char kVersion[] = "7.5.6";
 constexpr size_t kEventLimit = 16384;
 
 const vise_host_api_v1* api = nullptr;
 vise_handle_t token{};
+vise_handle_t requests{};
+files::Shelf shelf;
 std::string snapshot;
 double elapsed = 2;
 bool loaded = false;
 bool warned = false;
+bool keepsFiles = false;
 
 vise_str_view_t view(std::string_view s) noexcept { return {s.data(), s.size()}; }
 
@@ -38,14 +42,10 @@ fs::path modsFolder() {
 // Forward only venue coordinates and the four ring corners. Never send
 // comments, prop data, filenames or user settings over the public event bus.
 std::string coordinates(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary | std::ios::ate);
-    if (!in) return {};
-    const std::streamoff size = in.tellg();
-    if (size <= 0 || size > static_cast<std::streamoff>(kFileLimit)) return {};
-    std::string data(static_cast<size_t>(size), '\0');
-    if (!in.seekg(0).read(data.data(), size)) return {};
+    const auto data = files::readFile(file);
+    if (!data) return {};
     std::string rows;
-    std::string_view rest(data);
+    std::string_view rest(*data);
     if (rest.substr(0, 3) == "\xef\xbb\xbf") rest.remove_prefix(3);
     while (!rest.empty()) {
         const auto end = rest.find('\n');
@@ -84,14 +84,36 @@ std::string scan(bool inProcess) {
     if (!inProcess && attr == INVALID_FILE_ATTRIBUTES &&
         error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return {};
     const bool present = inProcess || (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
-    if (!present) return R"({"installed":false,"loaded":false,"venues":""})";
+    const std::string end = keepsFiles ? "\",\"files\":true}" : "\"}";
+    if (!present) return "{\"installed\":false,\"loaded\":false,\"venues\":\"" + end;
     const auto path = mods / L"FightClub" / L"venues.txt";
     return std::string("{\"installed\":true,\"loaded\":") + (inProcess ? "true" : "false")
-        + ",\"venues\":\"" + coordinates(path) + "\"}";
+        + ",\"venues\":\"" + coordinates(path) + end;
+}
+
+void VISE_CALL onRequest(void*, vise_str_view_t, vise_str_view_t payload) noexcept {
+    try {
+        if (payload.data && payload.len <= VISE_EVENT_MAX_PAYLOAD_BYTES) shelf.ask({payload.data, payload.len});
+    } catch (...) {
+        // Out of memory. The script sends everything again at the next start.
+    }
+}
+
+void serveFiles() {
+    if (!shelf.busy()) return;
+    const auto mods = modsFolder();
+    if (mods.empty()) return;
+    const auto answer = shelf.step(mods);
+    if (!answer.empty()) api->emit_event(api->ctx, view(files::kAnswer), view(answer), VISE_EVENT_EMIT_NONE);
 }
 
 void VISE_CALL tick(void*, double dt) noexcept {
     if (!api) return;
+    try {
+        serveFiles();
+    } catch (...) {
+        // A file we can't handle must never unwind into the VISE host.
+    }
     elapsed += dt;
     if (elapsed < 2.0) return;
     elapsed = 0;
@@ -122,18 +144,28 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (!info || !host->register_tick || !host->unregister_tick || !host->emit_event)
         return VISE_ERR_INVALID_ARG;
     if (api) return VISE_ERR_ALREADY_REGISTERED;
-    *info = {sizeof(*info), 1, 3, view("Agii's Euphoria compatibility"), view("7.5.4"), view("Agnar")};
+    *info = {sizeof(*info), 1, 3, view("Agii's Euphoria compatibility"), view(kVersion), view("Agnar")};
     elapsed = 2;
     snapshot.clear();
     warned = false;
+    shelf = {};
     const auto result = host->register_tick(host->ctx, tick, nullptr, &token);
-    if (result == VISE_OK) api = host;
-    return result;
+    if (result != VISE_OK) return result;
+    api = host;
+    // Without this the mod still works, only the files are missing.
+    keepsFiles = host->subscribe_event && host->unsubscribe_event
+        && host->subscribe_event(host->ctx, view(files::kAsk), onRequest, nullptr, &requests) == VISE_OK;
+    return VISE_OK;
 }
 
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
-    if (api && host == api && vise_handle_valid(token)) host->unregister_tick(host->ctx, token);
+    if (api && host == api) {
+        if (vise_handle_valid(token)) host->unregister_tick(host->ctx, token);
+        if (keepsFiles) host->unsubscribe_event(host->ctx, requests);
+    }
     api = nullptr;
-    token = {};
+    token = requests = {};
+    keepsFiles = false;
+    shelf = {};
     snapshot.clear();
 }

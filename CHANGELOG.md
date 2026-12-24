@@ -1,5 +1,99 @@
 # Changelog
 
+## 7.5.6
+
+**This is a huge fix.** People who didn't react, people who jumped straight back up, fist fights that
+were over in seconds, bodies that flew off, broken missions and cutscenes: this version is all
+about those.
+
+#### They stay down, and they stay hurt
+
+- Someone you shot could fall, stand straight up again and run off as if nothing had happened.
+  Agii now checks that people really go down, and asks the game again until they do.
+- People who get back up after a gunshot walk away hurt: slow, limping and wobbly, with a stumble
+  now and then and a hand on the wound. After a headshot the hand stays on the head, with the
+  game's own animation. **Shots > Stay hurt** sets for how long.
+- The game has critical hits of its own that kill whatever you set. Agii switches them off for the
+  people it watches (**Guns > Block criticals**), so a wound gets to play out.
+- Nearly every hit shows now. Grabbing someone, or a car that only touches them, no longer counts
+  as a hit.
+
+#### Fist fights
+
+- Fights last. The game's own one-punch knockout ended most of them. In a fight that's already
+  going, it only puts people down for a moment now. Then they get up and come at you again.
+- One punch never takes much health any more, also on the ground. The knockout is counted in
+  punches, the way you set it in **Fights**.
+- People hit back more, and they don't run from a fight they're in.
+- Holding someone and hitting them from on top work again. Agii no longer throws them off you.
+
+#### Blood trail
+
+- A beaten face keeps dripping, about every 2 seconds, also when you stop hitting. Someone who
+  walks off leaves a trail. New in **Blood**: **Drip every** and **Drips for**. **Drips from**
+  still sets how many punches it takes.
+
+#### Bodies
+
+- Bodies lie still. Some spun around or slid off after they had died. Whatever was still pushing
+  them stops now, and a fresh body that starts to slide or spin is held where it is.
+
+#### Missions and cutscenes
+
+- Agii rests during story missions and in every cutscene, because its reactions could get a
+  mission stuck. It comes back by itself. **Main > In missions** changes that.
+
+#### Settings
+
+- Your settings and saves are files now too, in `mods/AgiisEuphoria`. To share a save, send its
+  file from the `Saves` folder. To use a friend's, put it there and choose **Save > Look for new
+  files**. This replaces the Share-Settings tool. Old `.ragdoll` files still work.
+- Presets change the damage of each gun instead of the two sliders for all guns. Load your preset
+  once more to get the new values.
+- A few settings have a new standard. Yours follow only if they were still on the old one.
+
+Thanks to **Ddsuave**, **joykrissa** and **ViceLord** for their reports.
+
+## 7.5.5
+
+#### Shots that went unnoticed
+
+- In a busy street, Agii could miss your first shot. The person you aim at is always
+  watched now, even when the street is full, and a shot that lands just before that
+  still counts.
+- Agii finds the people around you faster, also when you stand still.
+- Quick follow-up shots count. Before, shots into someone who had only just gone down or
+  got up did nothing extra for about half a second.
+- Some people were ignored until they left the area because the game had changed their
+  health. Agii tries them again after a few seconds, and its extra health never stays on them.
+
+#### Head wounds
+
+- People hold a head wound with the game's own animation. The hand goes up to the head and
+  stays there while they stand, sway or stumble off. No more arm hanging in the air.
+- **World > Hand on wound** still switches it.
+
+#### Kill anyone
+
+- Works on people in god mode again. When a hit of yours takes no health, their protection
+  comes off and that hit counts. Turn the switch off and they get it back.
+
+#### Smoother reactions
+
+- Hands rise from the wound and go back in one movement, and the eyes follow.
+- Knocked-out arms start one after the other and relax slowly. Seizures look the same at
+  any frame rate.
+- People find their feet before they stumble again, and get one chance to slip as they get up.
+- A hand only goes to a wall or car that is really within reach.
+- **Main > Test** has two new tests: **Cover face** and **Brace**.
+
+#### Settings
+
+- New settings in a later version can't lock your settings file any more.
+- Loading a preset leaves **Log hits** on.
+
+Thanks to **KaptenJ4F** for reporting the missed shots and the raised arm.
+
 ## 7.5.4
 
 #### Xbox controller and reaction tests

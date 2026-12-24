@@ -20,13 +20,14 @@ MAIN = "agiis_euphoria.luau"
 LIB = "lib/agiis_euphoria_reactions.luau"
 COMPAT = "lib/agiis_euphoria_compat.luau"
 SCRIPTS = (MAIN, LIB, COMPAT)
-VERSION = "7.5.4"
-SHARE = "Share-Settings(OPTIONAL).bat"
+VERSION = "7.5.6"
 LIMIT = 262_144
 
 
 def run(*args):
-    subprocess.run(args, check=True)
+    # The Luau CLI can't resolve require() across drives, so start next to the script.
+    folder = Path(args[1]).parent if len(args) == 2 and Path(args[1]).is_file() else None
+    subprocess.run(args, check=True, cwd=folder)
 
 
 def cli(name: str) -> str:
@@ -51,7 +52,6 @@ def package(dest: Path, stage: Path) -> None:
             print(f"{name}: {len(body):,} bytes, {LIMIT-len(body):,} free ({LIMIT-len(crlf):,} with CRLF)", flush=True)
             archive.writestr("scripts/" + name, body)
         archive.write(ROOT / "README.txt", "README.txt")
-        archive.write(ROOT / "source" / "Share-Settings.bat", SHARE)
         archive.write(ROOT / "LICENSE.txt", "LICENSE.txt")
         archive.write(stage / native_build.PLUGIN, native_build.PLUGIN)
         archive.write(ROOT / "third_party/vise/LICENSE.txt", native_build.LICENSE)
@@ -82,7 +82,8 @@ def exercise(scripts: Path, vise: Path | None, packet: dict) -> None:
 
     # Recreate the mod's local state for each simulated reload. Only the
     # in-memory VISE storage table can survive between boots.
-    for suite in ("storage", "health_handoff", "compat", "finisher", "tracking"):
+    for suite in ("storage", "health_handoff", "compat", "finisher", "tracking", "animations", "hits",
+                  "files", "reactions"):
         scenarios = (ROOT / "tests" / (suite + ".luau")).read_bytes()
         if scenarios.count(marker) != 1:
             sys.exit(f"Missing {suite} test insertion marker")
@@ -223,7 +224,7 @@ def main() -> None:
         package(candidate, stage)
         with zipfile.ZipFile(candidate) as z:
             expected = {"scripts/" + name for name in SCRIPTS} | {
-                "LICENSE.txt", "README.txt", SHARE, native_build.PLUGIN, native_build.LICENSE}
+                "LICENSE.txt", "README.txt", native_build.PLUGIN, native_build.LICENSE}
             if z.testzip() or set(z.namelist()) != expected:
                 sys.exit("Unexpected ZIP contents")
             z.extractall(stage)

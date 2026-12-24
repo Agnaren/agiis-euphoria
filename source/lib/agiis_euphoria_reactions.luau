@@ -1,17 +1,79 @@
 -- Agii's Euphoria by Agnar. Loaded by scripts/agiis_euphoria.luau, never as a standalone script.
-local Reactions = { version = "7.5.4" }
+local Reactions = { version = "7.5.6" }
 
 -- No per-game state at module scope. A reload binds fresh state and helpers.
 function Reactions.install(ctx)
 	local storage = ctx.storage
 	local vector_ok = ctx.vector_ok
-	local K, S, cfg = ctx.K, ctx.S, ctx.cfg
+	local K, S, C, cfg = ctx.K, ctx.S, ctx.C, ctx.cfg
 	local N, P, T, H, W, Fx, B, F, Car = ctx.N, ctx.P, ctx.T, ctx.H, ctx.W, ctx.Fx, ctx.B, ctx.F, ctx.Car
 	local U, Scan, Pn, M, Rx, Wp, Fl, Rl = ctx.U, ctx.Scan, ctx.Pn, ctx.M, ctx.Rx, ctx.Wp, ctx.Fl, ctx.Rl
 	local BONE_ZONE, PACKS, WEAPON_CLASS, ZERO_HANDLE = ctx.BONE_ZONE, ctx.PACKS, ctx.WEAPON_CLASS, ctx.ZERO_HANDLE
 	local log, log_once, call, valid, to_i32 = ctx.log, ctx.log_once, ctx.call, ctx.valid, ctx.to_i32
 	local normalize, norm3, rotate, lerp = ctx.normalize, ctx.norm3, ctx.rotate, ctx.lerp
 	local pick, chance, rand, rand_int, rand_range = ctx.pick, ctx.chance, ctx.rand, ctx.rand_int, ctx.rand_range
+
+	-- Use game time so a gesture follows slow motion and holds its pose on pause.
+	local function ease(p: number): number
+		p = math.clamp(p, 0, 1)
+		return p * p * (3 - 2 * p)
+	end
+
+	-------------------------------------------------------------------------------------------------
+	-- The game's one-hit rules (v7.5.6). To the game some hits are "critical": whatever health is left,
+	-- it's cut to a third, and its headshots kill on the spot, so the mod never got to show anything.
+	-- Punches have their own: one of them knocks anyone out. Each person has switches against that. They
+	-- are on while the mod watches someone, and back the way they were when it lets go.
+	-------------------------------------------------------------------------------------------------
+	T.FLAG = { crit = 209, knockout = 242, finisher = 272 }
+	T.flag_ok = {} :: { [string]: boolean } -- does the game keep the switch? (looked at once)
+	T.crits = 0 -- critical hits that came through all the same
+
+	function T.flag_on(t: { [string]: any }, name: string)
+		local list = t.flags
+		if list == nil then
+			list = {}
+			t.flags = list
+		end
+		if list[name] ~= nil or T.flag_ok[name] == false then
+			return
+		end
+		local h, id = t.handle, T.FLAG[name]
+		local ok, was = call("PED::GET_PED_CONFIG_FLAG", "h,i32->b", h, id)
+		if not ok or type(was) ~= "boolean" then
+			return
+		end
+		list[name] = was
+		if was then
+			return
+		end
+		call("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", h, id, true)
+		if T.flag_ok[name] == nil then
+			local okr, now = call("PED::GET_PED_CONFIG_FLAG", "h,i32->b", h, id)
+			T.flag_ok[name] = okr and now == true
+			log(string.format("the game's %s: %s", if name == "crit" then "critical hits" else "one-punch " .. name .. "s",
+				if T.flag_ok[name] then "switched off for people the mod watches" else "the switch doesn't stay on here"))
+		end
+	end
+
+	function T.flag_off(t: { [string]: any }, name: string)
+		local list = t.flags
+		if list == nil or list[name] == nil then
+			return
+		end
+		if list[name] == false then
+			call("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", t.handle, T.FLAG[name], false)
+		end
+		list[name] = nil
+	end
+
+	-- everything back the way the game had it (they're let go alive)
+	function T.flags_off(t: { [string]: any })
+		for name in T.FLAG do
+			T.flag_off(t, name)
+		end
+		F.calm(t)
+	end
 
 	-------------------------------------------------------------------------------------------------
 	-- Wounds, deaths and how people move
@@ -29,6 +91,7 @@ function Reactions.install(ctx)
 	function W.collapse(t: { [string]: any }, push_mult: number, why: string, tx: number?, ty: number?, quiet: boolean?)
 		local h = t.handle
 		local down = T.on_ground(t)
+		t.let_go = true
 		Fx.stop(t)
 		N.ragdoll(h, K.RELAX, 4000, 8000)
 		call("PED::_BLOCK_PED_GETUP_FOR_TIME", "h,i32->", h, 15000)
@@ -41,6 +104,7 @@ function Reactions.install(ctx)
 		N.set_max_health(h, t.base_max)
 		N.set_health(h, 0)
 		call("PED::SET_CORPSE_RAGDOLL_FRICTION", "h,f32->", h, cfg.corpse_grip)
+		B.laid(h, down, t.free_until)
 
 		local max_h, max_up = P.caps(down)
 		local f = if down then 0 else cfg.death_force * push_mult * t.mult
@@ -89,6 +153,11 @@ function Reactions.install(ctx)
 
 	function W.wound_point(t: { [string]: any }): (boolean, number, number, number)
 		if t.wound_tag ~= nil then
+			-- A standing person can't reach their shin or foot without
+			-- bending over. Hold the upper thigh on that side instead.
+			if t.state ~= "downed" and BONE_ZONE[t.wound_tag] == "leg" then
+				return N.offset(t.handle, if t.wound_arm == K.IK_RIGHT then 0.14 else -0.14, 0.12, -0.16)
+			end
 			local ok, x, y, z = N.bone_pos(t.handle, t.wound_tag)
 			if ok then
 				local okp, px, py, pz = N.coords(t.handle)
@@ -115,7 +184,16 @@ function Reactions.install(ctx)
 
 	function W.choose_arm(t: { [string]: any })
 		t.wound_arm = if rand() < 0.5 then K.IK_RIGHT else K.IK_LEFT
-		if t.wound_tag == nil then
+		local bone = t.wound_tag
+		-- A hand can't reach for itself. An injured arm can already be
+		-- across the chest when we first see it, so use its actual side.
+		if bone == K.L_HAND or bone == K.L_FOREARM or bone == K.L_UPPERARM then
+			t.wound_arm = K.IK_RIGHT
+			return
+		elseif bone == K.R_HAND or bone == K.R_FOREARM or bone == K.R_UPPERARM then
+			t.wound_arm = K.IK_LEFT
+			return
+		elseif bone == nil then
 			return
 		end
 		local ok, wx, wy = N.bone_pos(t.handle, t.wound_tag)
@@ -126,7 +204,7 @@ function Reactions.install(ctx)
 		local fx, fy = N.forward(t.handle)
 		local rx, ry = fy, -fx -- right-hand side of the ped
 		local lat = (wx - px) * rx + (wy - py) * ry
-		if math.abs(lat) > 0.3 then
+		if math.abs(lat) > 0.3 and BONE_ZONE[bone] ~= "leg" then
 			-- far to one side (an arm or the flank): the other hand reaches across
 			t.wound_arm = if lat > 0 then K.IK_LEFT else K.IK_RIGHT
 		else
@@ -134,10 +212,169 @@ function Reactions.install(ctx)
 		end
 	end
 
-	-- the bloody hand held up in front of the face
+	-- Follow the moving body at both ends. Ease the hand out from the
+	-- wound before lifting it, hold at eye level, then trace the arc back.
 	function W.face_point(t: { [string]: any }): (boolean, number, number, number)
 		local side = if t.wound_arm == K.IK_RIGHT then 0.12 else -0.12
-		return N.offset(t.handle, side, 0.38, 0.5)
+		local ok, x, y, z = N.offset(t.handle, side, 0.38, 0.5)
+		if not ok then return W.wound_point(t) end
+		local finish = math.min(t.phase_end, if t.state == "dying" then t.dying_end else t.end_t)
+		local p = ease(math.min((S.now - t.phase_t) / 0.45, (finish - S.now) / 0.38))
+		if p < 1 then
+			local found, wx, wy, wz = W.wound_point(t)
+			if found then
+				return true, lerp(wx, x, p), lerp(wy, y, p), lerp(wz, z, p * p)
+			end
+		end
+		return true, x, y, z
+	end
+
+	-- A hand on a head wound is the game's own animation: its hurt walkers have a set for it, "hold
+	-- injury, head". The hand goes up (intro), stays there (loop) and comes down again (outro). It moves
+	-- the upper body only and runs beside their task, so they keep walking, turning and swaying under it.
+	-- VISE plays it. Without that, or until a set is in memory, W.hands steers the hand itself.
+	local CLASP = "gameplay@locomotion@male_generic@injured@standing@generic@hold_injury@head@var0"
+	W.CLASPS = { -- seconds the hand needs up and down again
+		{ dict = CLASP .. "1", up = 1.5, down = 3.2, hand = "" },
+		{ dict = CLASP .. "2", up = 1.333, down = 3.567, hand = "" },
+		{ dict = CLASP .. "3", up = 1.5, down = 3.2, hand = "" },
+		{ dict = CLASP .. "4", up = 1.333, down = 3.567, hand = "" },
+	}
+	W.clasp_fails = 0
+
+	function W.can_clasp(t: { [string]: any }): boolean
+		return ctx.anim ~= nil and W.clasp_fails < 3 and not t.clasp_no
+	end
+
+	-- any set, but not the gun hand of someone armed once we have seen which hand a set uses
+	local function clasp_set(t: { [string]: any })
+		local okw, w = call("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", t.handle)
+		local armed = okw and type(w) == "number" and w ~= 0 and WEAPON_CLASS[w] ~= "fist"
+		local list = {}
+		for _, set in W.CLASPS do
+			if not armed or set.hand ~= "right" then
+				table.insert(list, set)
+			end
+		end
+		return list[rand_int(1, #list)] or W.CLASPS[1]
+	end
+
+	-- ask for the animation early: it has to be read from disk before the hand can go up
+	function W.clasp_ready(t: { [string]: any })
+		t.clasp_set = t.clasp_set or clasp_set(t)
+		pcall(ctx.anim.request_dict, t.clasp_set.dict)
+	end
+
+	function W.clasp_play(t: { [string]: any }, clip: string, seconds: number): boolean
+		local c = t.clasp
+		local ok, r = pcall(ctx.anim.play, t.handle, c.set.dict, clip, {
+			loop = clip == "loop", hold_last_frame = clip ~= "loop", upper_body = true, secondary = true,
+			blend_in = 0.3, blend_out = 0.3, auto_request = false,
+		})
+		if not ok or type(r) ~= "table" or r.status ~= "playing" then
+			return false
+		end
+		c.clip, c.next = clip, S.now + seconds
+		return true
+	end
+
+	-- Asked for on every update they should hold their head. True while the animation has the hands.
+	function W.clasp(t: { [string]: any }): boolean
+		if not W.can_clasp(t) then
+			return false
+		end
+		local anim = ctx.anim
+		local c = t.clasp
+		if not c then
+			local set = t.clasp_set or clasp_set(t)
+			t.clasp_set = set -- the same hand every time
+			c = { set = set, clip = "", next = S.now + 3 }
+			t.clasp = c
+			pcall(anim.request_dict, set.dict)
+		end
+		c.want = S.now
+		local fine = true
+		if c.clip == "" then
+			local ok, loaded = pcall(anim.has_dict_loaded, c.set.dict)
+			if ok and loaded == true then
+				fine = W.clasp_play(t, "intro", c.set.up - 0.25)
+			else
+				fine = ok and S.now < c.next
+			end
+		elseif c.clip == "outro" then
+			fine = W.clasp_play(t, "intro", c.set.up - 0.25) -- up again before it was all the way down
+		elseif S.now >= c.next then
+			if c.clip == "intro" then
+				fine = W.clasp_play(t, "loop", 0.6)
+			else
+				-- something ended it (a new task can): start it again, if the game really can tell
+				local ok, on = pcall(anim.is_playing, t.handle, c.set.dict, "loop")
+				c.seen = c.seen or (ok and on == true)
+				c.next = S.now + 0.6
+				if c.seen and ok and on == false then
+					fine = W.clasp_play(t, "loop", 0.6)
+				else
+					fine = W.clasp_look(t)
+				end
+			end
+		end
+		if not fine then
+			W.clasp_fails += 1
+			local okx, there = pcall(anim.dict_exists, c.set.dict)
+			log_once("clasp_no", string.format("hand on the head: the game's animation %s %s, so the hand is steered instead",
+				string.sub(c.set.dict, -5), if okx and there == false then "isn't there" elseif c.clip == "loop"
+				then "doesn't help" elseif c.clip == "" and S.now >= c.next then "didn't load" else "can't be played"))
+			W.unclasp(t)
+			t.clasp_no = true
+			return false
+		end
+		return true
+	end
+
+	-- Once for each set: is a hand really on the head, and which one?
+	function W.clasp_look(t: { [string]: any }): boolean
+		local set = t.clasp.set
+		if set.hand ~= "" then
+			return true
+		end
+		local ok, x, y, z = N.bone_pos(t.handle, K.HEAD_BONE)
+		local okl, lx, ly, lz = N.bone_pos(t.handle, K.L_HAND)
+		local okr, rx, ry, rz = N.bone_pos(t.handle, K.R_HAND)
+		if not (ok and okl and okr) then
+			return true
+		end
+		local l = math.sqrt((lx - x) ^ 2 + (ly - y) ^ 2 + (lz - z) ^ 2)
+		local r = math.sqrt((rx - x) ^ 2 + (ry - y) ^ 2 + (rz - z) ^ 2)
+		local near = math.min(l, r) < 0.45
+		if near then
+			set.hand = if l < r then "left" else "right"
+		end
+		log(string.format("hand on the head: the game's animation %s %s (left hand %.2f m from the head, right %.2f m)",
+			string.sub(set.dict, -5), if near then "holds it with the " .. set.hand .. " hand" else "doesn't reach it", l, r))
+		return near
+	end
+
+	-- After every update: not asked for any more, so the hand comes down. Off their feet it just lets go.
+	function W.clasp_check(t: { [string]: any })
+		local c = t.clasp
+		if c.want == S.now then
+			return
+		end
+		local calm = t.state == "watch" or t.state == "daze" or t.state == "head"
+		if not calm or not T.upright(t) or N.speed(t.handle) > 2.5 then
+			W.unclasp(t)
+		elseif S.now - c.want > 0.15 and (c.clip == "" or (c.clip == "outro" and S.now >= c.next)
+			or (c.clip ~= "outro" and not W.clasp_play(t, "outro", c.set.down - 0.3))) then
+			W.unclasp(t)
+		end
+	end
+
+	function W.unclasp(t: { [string]: any })
+		local c = t.clasp
+		t.clasp = nil
+		if c and c.clip ~= "" and N.exists(t.handle) then
+			pcall(ctx.anim.stop, t.handle, c.set.dict, c.clip, 4.0) -- let go within a quarter second
+		end
 	end
 
 	-- the hand on the wound (or on the head, or held up to look at): call only when upright
@@ -154,14 +391,17 @@ function Reactions.install(ctx)
 			end
 			return
 		end
-		if t.state == "head" or t.state == "daze" then
-			-- a hand pressed on the side of the head, a little behind the ear (v6 aimed in front of the
-			-- face, and the arm floated in the air)
+		if t.state == "head" or t.state == "daze" or (t.state == "watch" and t.sore_head) then
+			if W.clasp(t) then
+				return
+			end
+			-- Steered: this moves the wrist, and the hand reaches on from there. So the wrist goes to the
+			-- cheek and the palm lies on the side of the head (up at the ear, the arm hung in the air).
 			local ok, x, y, z = W.head_point(t)
 			if ok then
 				local fx, fy = N.forward(h)
-				local side = if t.wound_arm == K.IK_RIGHT then 0.11 else -0.11
-				W.ik(h, t.wound_arm, x + fy * side - fx * 0.03, y - fx * side - fy * 0.03, z + 0.02)
+				local side = if t.wound_arm == K.IK_RIGHT then 0.1 else -0.1
+				W.ik(h, t.wound_arm, x + fy * side + fx * 0.08, y - fx * side + fy * 0.08, z - 0.06)
 			end
 			return
 		end
@@ -250,12 +490,25 @@ function Reactions.install(ctx)
 		end
 	end
 
+	-- They can resume their task as soon as they're up. Wait a little
+	-- longer before a timed stumble can knock them off balance again.
+	-- Direct hits still have their own reactions.
+	function W.footing(t: { [string]: any }): (boolean, boolean)
+		if t.fall_air or t.mount or not T.upright(t) or F.clinched(t) then
+			t.balance_at = -1
+			return false, false
+		end
+		if t.balance_at == -1 then t.balance_at = S.now + 0.55 end
+		return true, S.now >= t.balance_at
+	end
+
+	-- Called only on steady feet. An unsuccessful request mustn't leave
+	-- a push queued for an unrelated fall.
 	function W.lurch(t: { [string]: any }, force: number, pulse_ms: number)
 		local h = t.handle
+		if not N.ragdoll(h, K.SCRIPT, pulse_ms, pulse_ms, K.NM_DEFAULT) then return end
+		t.balance_at = -1
 		local dx, dy = rotate(t.dir_x, t.dir_y, rand_range(-0.9, 0.9))
-		if not N.is_ragdoll(h) then
-			N.ragdoll(h, K.SCRIPT, pulse_ms, pulse_ms, K.NM_DEFAULT)
-		end
 		local f = force * t.mult * rand_range(0.7, 1.3)
 		P.queue(h, dx * f, dy * f, 0.0, cfg.max_fling, 1.0, K.LIVE_CLAMP_S)
 		if rand() < 0.35 then
@@ -321,26 +574,58 @@ function Reactions.install(ctx)
 
 	-- Keeps a ped on the ground with one long limp ragdoll, renewed before it runs out, so they never
 	-- start to get up (v4 let them get up and knocked them down again: the get-up-and-fall loop).
+	-- The game only queues the request, and sometimes drops it (right after bringing someone back, or in the
+	-- middle of another move): they stood up and ran off while the mod thought they were down. So keep_down
+	-- looks a moment later, and asks again until they really are.
 	function W.hold_down(t: { [string]: any }, ms: number)
 		local h = t.handle
 		N.ragdoll(h, K.RELAX, ms, ms)
 		call("PED::_BLOCK_PED_GETUP_FOR_TIME", "h,i32->", h, math.floor(ms + 2500))
+		t.down_check = S.now + 0.08
 	end
 
-	function W.keep_down(t: { [string]: any })
+	-- True when they can't be held down at all, and moved on to something else.
+	function W.keep_down(t: { [string]: any }): boolean
 		if t.mount_ko then
 			-- The synchronized attack can ignore or outlast a successful
 			-- ragdoll request. Recheck the opponent after the player steps off.
-			if S.now < t.mount_check then return end
+			if S.now < t.mount_check then return false end
 			t.mount_check = S.now + 0.35
 			if not N.is_ragdoll(t.handle) or N.getting_up(t.handle) or S.now >= t.rag_until - 1 then
 				W.hold_down(t, K.HOLD_MS)
 			end
-			return
+			return false
 		end
 		if N.getting_up(t.handle) or S.now >= t.rag_until - 0.3 then
 			W.hold_down(t, K.HOLD_MS)
+		elseif S.now >= (t.down_check or 0) then
+			if N.is_ragdoll(t.handle) then
+				t.down_check, t.down_miss = S.now + 0.35, 0
+				return false
+			end
+			t.down_miss = (t.down_miss or 0) + 1
+			W.stats_miss = (W.stats_miss or 0) + 1
+			if t.down_miss == 2 then
+				call("PED::SET_PED_CAN_RAGDOLL", "h,b->", t.handle, true) -- something else may have switched it off
+			elseif t.down_miss >= 10 then
+				-- seconds of asking and still on their feet: hurt, but up (someone who was to die, dies)
+				log_once("cant_fall", "someone can't be knocked down here (the game keeps them standing)")
+				t.down_miss = 0
+				if t.fatal or t.ko_dies then
+					W.collapse(t, 0, "died on their feet", nil, nil, true)
+				else
+					W.unsilence(t)
+					W.recover(t, "couldn't be held down: staggers off")
+				end
+				return true
+			end
+			W.hold_down(t, K.HOLD_MS)
+			if W.stats_miss <= 3 then
+				log(string.format("%s: still standing, asked to go down again", K.DOWNED_NAMES[t.kind] or t.state))
+			end
+			t.down_check = S.now + 0.08 + 0.05 * t.down_miss
 		end
+		return false
 	end
 
 	-- Ends a long hold now (a short limp moment instead), so they get up within a second rather than when
@@ -353,10 +638,96 @@ function Reactions.install(ctx)
 		call("PED::_UNBLOCK_PED_GETUP", "h->", h)
 	end
 
+	-- Shot or stabbed and alive (Shots > Stay hurt): on their feet again they don't sprint off as if nothing
+	-- happened. For a minute or more they go as fast as that wound lets them, limping, a hand on it; hit in
+	-- the head they sway and hold their head. level: 1 light, 2 a body wound, 3 bad (leg, head, several).
+	W.SORE = { { 2.1, 0.95 }, { 1.4, 0.88 }, { 1.0, 0.8 } } -- the most: 1 walk, 2 jog, 3 sprint; and the pace of it
+
+	function W.sore(t: { [string]: any }, level: number, head: boolean?, part: number?)
+		if cfg.hurt_s <= 0 then
+			return
+		end
+		local first = (t.sore or 0) <= 0
+		t.sore = math.max(t.sore or 0, level)
+		t.sore_head = t.sore_head or head == true
+		t.sore_until = math.max(t.sore_until or 0, S.now + cfg.hurt_s * (part or 1) * rand_range(0.8, 1.2))
+		t.sore_next = 0
+		if first or head then
+			t.sore_lurch = S.now + rand_range(3, 6)
+			W.choose_arm(t)
+			call("PED::SET_PED_CAN_ARM_IK", "h,b->", t.handle, true)
+			S.stats.sore = (S.stats.sore or 0) + 1
+		end
+		if t.sore_head and W.can_clasp(t) and t.clasp_set == nil then
+			W.clasp_ready(t)
+		end
+	end
+
+	-- how fast they can go (the game forgets it with every new task, so it's set on every update)
+	function W.sore_pace(t: { [string]: any }, more: number)
+		local s = W.SORE[if t.broken == "leg" then 3 else math.clamp(t.sore, 1, 3)]
+		N.move_limit(t.handle, math.min(3.0, s[1] + more))
+		N.move_rate(t.handle, math.min(1.0, s[2] * (if t.gassed then 0.85 else 1.0) + more * 0.1))
+	end
+
+	-- off they go, as far as they can manage: away from you if you're near
+	function W.sore_go(t: { [string]: any })
+		t.need_task = false
+		if S.player ~= nil and N.dist(t.handle) < 40 then
+			N.run_away(t.handle, 1.0)
+		else
+			call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", t.handle, 10.0, 10)
+		end
+	end
+
+	function W.sore_tick(t: { [string]: any })
+		local h = t.handle
+		if S.now >= t.sore_until then
+			t.sore, t.sore_head = 0, false
+			T.release(t)
+			return
+		end
+		local up, steady = W.footing(t)
+		if not up then
+			return
+		end
+		W.sore_pace(t, if t.sore_fight then 0.9 else 0)
+		if S.now >= t.sore_next then
+			t.sore_next = S.now + rand_range(0.8, 1.4)
+			local ok, fights = false, false
+			if S.player ~= nil then
+				ok, fights = call("PED::IS_PED_IN_COMBAT", "h,h->b", h, S.player)
+			end
+			t.sore_fight = ok and fights == true -- the hands are busy
+			if cfg.wounded_walk then
+				N.injured_walk(h, true, if t.sore_head then 0.9 else 0.4 + 0.2 * t.sore)
+			end
+			if t.sore_head and not t.drunk then
+				t.drunk = true
+				N.drunk(h, true, 0.7) -- unsteady on their feet
+			end
+			if t.need_task and not t.sore_fight then
+				W.sore_go(t) -- the stumble dropped what they were doing
+			end
+		end
+		if t.sore_fight or N.dist(h) > 60 then
+			return
+		end
+		if t.sore_head or N.speed(h) < 2.4 then
+			W.hands(t) -- a running arm can't hold a leg, but a hand stays on the head
+		end
+		if t.sore_head and steady and S.now >= t.sore_lurch then
+			t.sore_lurch = S.now + rand_range(4, 9)
+			W.lurch(t, cfg.stagger_lurch_force * 0.35, cfg.lurch_pulse_ms * 0.5)
+		end
+	end
+
 	-- A wounded ped gets back on its feet and walks off hurt. It stays watched, its hidden health kept:
 	-- hit again, it reacts again (and it can still bleed out).
 	function W.recover(t: { [string]: any }, why: string)
 		local h = t.handle
+		local shot = t.wounds > 0 or t.head_kill == true or t.heavy == true
+		local head = t.head_kill == true or (shot and t.wound_tag ~= nil and BONE_ZONE[t.wound_tag] == "head")
 		Fx.stop(t)
 		W.set_real(t, 0.35)
 		T.release(t)
@@ -371,15 +742,26 @@ function Reactions.install(ctx)
 			t.limp = 1.0
 			N.injured_walk(h, true, 1.0) -- limps from now on
 		end
+		-- worn out for a while: longest after a shot or a stab, a hand on the wound or the head
+		W.sore(t, if shot then 3 else 2, head, if shot then 1 else 0.35)
+		local busy = false
 		if S.player ~= nil and N.dist(h) < 12 then
-			if chance(cfg.beg_chance * (1.3 - t.brave)) then
+			if not head and chance(cfg.beg_chance * (1.3 - t.brave)) then
 				N.hands_up(h, S.player, 6000)
 				N.voice(t, "plead", 0.5)
 				why ..= ", begging"
-			elseif chance(cfg.fight_back * t.brave) and not t.fought_back then
+				busy = true
+			elseif chance(cfg.fight_back * t.brave * (if head then 0.3 else 1)) and not t.fought_back then
 				t.fought_back = true
 				N.fight(h, S.player)
 				why ..= ", fights back"
+				busy = true
+			end
+		end
+		if not busy and (t.sore or 0) > 0 then
+			W.sore_go(t)
+			if head then
+				why ..= ", holding their head"
 			end
 		end
 		S.stats.recovered += 1
@@ -490,7 +872,7 @@ function Reactions.install(ctx)
 			t.fatal = true
 			dur = rand_range(1.5, 4.5)
 		else
-			t.fatal = chance(cfg.head_fatal_chance)
+			t.fatal = W.head_fatal(t)
 			dur = rand_range(cfg.head_min_s, cfg.head_max_s)
 		end
 		t.live = not t.fatal
@@ -526,13 +908,23 @@ function Reactions.install(ctx)
 		end
 	end
 
+	-- does the head wound kill them in the end? The gun counts: a weak one leaves more of them alive
+	function W.head_fatal(t: { [string]: any }): boolean
+		return chance(cfg.head_fatal_chance * math.clamp(t.head_k or 1, 0.2, 1.6))
+	end
+
 	-- A headshot they live through (for now): stand dazed, drop and seize, stumble off brain-damaged, or
-	-- lie there crying.
+	-- lie there crying. A weak gun (its Headshot value under 100%) leaves more of them on their feet.
 	function W.head_survivor(t: { [string]: any }, bone: number?, revived: boolean?)
+		t.head_k = math.clamp(Wp.mult(S.gun).head, 0.2, 3)
+		local k = t.head_k ^ 0.7
 		local kind = pick({
-			{ "stand", cfg.w_hs_stand }, { "seize", cfg.w_hs_seize }, { "stumble", cfg.w_hs_stumble },
-			{ "down", cfg.w_hs_down },
+			{ "stand", cfg.w_hs_stand / k }, { "seize", cfg.w_hs_seize * k }, { "stumble", cfg.w_hs_stumble / k },
+			{ "down", cfg.w_hs_down * k },
 		}, "stand")
+		if W.can_clasp(t) then
+			W.clasp_ready(t) -- the hand goes to the head once they're up
+		end
 		t.wound_tag = bone or K.HEAD_BONE
 		t.head_kill = true -- if this kills them later, it was the headshot
 		if cfg.bleed_on and t.bleed_slow < K.BLEED_RATE.head then
@@ -541,16 +933,16 @@ function Reactions.install(ctx)
 		t.heavy = true
 		S.stats.survivors += 1
 		if kind == "seize" then
-			W.start_ko(t, "head", "shot in the head: seizing", chance(cfg.head_fatal_chance))
+			W.start_ko(t, "head", "shot in the head: seizing", W.head_fatal(t))
 		elseif revived and (kind == "stand" or kind == "stumble") then
 			W.start_rise(t, kind, t.wound_tag)
 		elseif kind == "stumble" then
 			W.start_daze(t, "head")
-			t.fatal = chance(cfg.head_fatal_chance)
+			t.fatal = W.head_fatal(t)
 			t.live = not t.fatal
 			S.last_event = "shot in the head: stumbling" .. (if t.fatal then "" else " (will live)")
 		elseif kind == "down" then
-			W.start_downed(t, "crit", t.wound_tag, true, chance(cfg.head_fatal_chance),
+			W.start_downed(t, "crit", t.wound_tag, true, W.head_fatal(t),
 				rand_range(cfg.head_min_s, cfg.head_max_s) * 2.5)
 			S.last_event = "shot in the head: down, alive"
 		else
@@ -576,7 +968,8 @@ function Reactions.install(ctx)
 			dur *= 0.7
 		end
 		t.end_t = S.now + dur
-		local fight = (cause == "fist" or cause == "bat") and chance(cfg.daze_fight * (0.4 + t.brave))
+		local fight = (cause == "fist" or cause == "bat")
+			and chance(cfg.daze_fight * (0.4 + t.brave) * (if t.fought_back and not t.gave_up then 2 else 1))
 		if fight then
 			t.after = "fight"
 		else
@@ -588,7 +981,8 @@ function Reactions.install(ctx)
 		t.need_task = true
 		t.wound_arm = if rand() < 0.6 then K.IK_RIGHT else K.IK_LEFT
 		t.wound_tag = K.HEAD_BONE
-		t.phase_end = S.now + rand_range(2.0, 4.0) -- holding the head until then
+		t.phase_end = S.now -- start the first head hold once they are upright
+		t.balance_at = -1
 		W.let_up(t)
 		if t.after ~= "fight" then
 			call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, true)
@@ -614,7 +1008,7 @@ function Reactions.install(ctx)
 		if a == "fight" and S.player ~= nil then
 			N.fight(h, S.player)
 		elseif a == "flee" and S.player ~= nil then
-			N.run_away(h, 1.6)
+			N.run_away(h, if t.head_kill then 1.0 else 1.6)
 		elseif a == "stand" then
 			W.face_player(t, rand_range(3.0, 6.0))
 		else
@@ -658,6 +1052,7 @@ function Reactions.install(ctx)
 		t.state = "buckle"
 		t.kind = "buckle"
 		t.phase = "dip"
+		t.balance_at = -1
 		t.buckles += 1
 		t.wound_tag = hit.bone or t.wound_tag
 		t.phase_end = S.now + rand_range(0.45, 0.7)
@@ -665,6 +1060,10 @@ function Reactions.install(ctx)
 		t.need_task = true
 		t.next_lurch = S.now + rand_range(0.9, 1.4)
 		W.take_control(h)
+		if cfg.hand_on_wound then
+			W.choose_arm(t)
+			call("PED::SET_PED_CAN_ARM_IK", "h,b->", h, true)
+		end
 		-- the knees go: a short stumble, down and a little to one side
 		N.ragdoll(h, K.SCRIPT, 400, 650, K.NM_DEFAULT)
 		local sx, sy = rotate(t.dir_x, t.dir_y, if rand() < 0.5 then 1.4 else -1.4)
@@ -684,12 +1083,26 @@ function Reactions.install(ctx)
 	-- the stagger sideways after the knees buckled
 	function W.buckle_walk(t: { [string]: any })
 		local h = t.handle
+		t.phase_t = S.now
 		local ok, x, y, z = N.coords(h)
 		if ok then
 			call("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", h, x + t.side_x * 3, y + t.side_y * 3, z, 1.0,
 				ZERO_HANDLE, false, 0, 0.0)
 		end
 		N.move_rate(h, rand_range(0.55, 0.75))
+	end
+
+	-- The free arm swings out for balance as they catch themselves.
+	-- Targets are relative to the moving torso and fade with the step.
+	function W.balance(t)
+		if not cfg.hand_on_wound then return end
+		W.hands(t)
+		local elapsed = S.now - t.phase_t
+		if elapsed >= 0.9 or t.broken == "arm" or BONE_ZONE[t.wound_tag] == "arm" then return end
+		local p = ease(math.min(elapsed / 0.25, (0.9 - elapsed) / 0.55))
+		local side = if t.wound_arm == K.IK_LEFT then 1 else -1
+		local ok, x, y, z = N.offset(t.handle, side * (0.28 + 0.34 * p), 0.12 + 0.12 * p, -0.05 + 0.34 * p)
+		if ok then W.ik(t.handle, if side > 0 then K.IK_RIGHT else K.IK_LEFT, x, y, z) end
 	end
 
 	-- Out cold. cause: "fist", "bat", "head" (a headshot) or "car". Limp, then (maybe) arms up stiff,
@@ -790,6 +1203,7 @@ function Reactions.install(ctx)
 			t.limp = math.max(t.limp, math.min(1, 0.35 + 0.2 * lvl))
 			N.injured_walk(h, true, t.limp)
 		end
+		W.sore(t, if hit.zone == "leg" or lvl >= 3 then 3 elseif hit.zone == "arm" then 1 else 2)
 		t.next_groan = S.now + rand_range(1.5, 3.5)
 	end
 
@@ -939,20 +1353,41 @@ function Reactions.install(ctx)
 		W.begin_style(t, style, end_in)
 	end
 
-	function W.start_lean(t: { [string]: any })
+	-- The original search only gives a destination. Check the surface at
+	-- hand height once they arrive. A car may have driven off since then.
+	local function brace_contact(t, car: boolean, px: number, py: number, pz: number, holding: boolean): boolean
+		if F.wall_ok ~= true then return false end
+		local dx, dy = t.car_x - px, t.car_y - py
+		local d2 = dx * dx + dy * dy
+		if d2 < 0.01 or d2 > 0.85 ^ 2 then return false end
+		local ux, uy = normalize(dx, dy)
+		local z = pz + (if car then 0.08 else 0.25)
+		local hit, x, y, hz, nx, ny, nz = F.ray(t.handle, px, py, z, px + ux * 0.85, py + uy * 0.85, z, if car then 2 else 1)
+		if not hit or math.abs(nz) >= 0.6 or ux * nx + uy * ny >= 0 then return false end
+		local fx, fy = N.forward(t.handle)
+		if ux * fx + uy * fy < -0.25 then return false end
+		local arm = if holding then t.car_arm elseif ux * fy - uy * fx >= 0 then K.IK_RIGHT else K.IK_LEFT
+		local ok, sx, sy, sz = N.bone_pos(t.handle, if arm == K.IK_RIGHT then K.R_UPPERARM else K.L_UPPERARM)
+		if ok and (sx - x)^2 + (sy - y)^2 + (sz - hz)^2 > 0.78^2 then return false end
+		t.car_arm = arm
+		t.car_x, t.car_y, t.car_z = x, y, hz
+		t.contact_next = S.now + 0.5
+		return true
+	end
+
+	local function still_braced(t, car: boolean): boolean
+		if S.now < t.contact_next then return true end
+		local ok, px, py, pz = N.coords(t.handle)
+		return ok and brace_contact(t, car, px, py, pz, true)
+	end
+
+	function W.start_lean(t: { [string]: any }, px: number, py: number, pz: number)
 		local h = t.handle
-		local okp, px, py, pz = N.coords(h)
-		if not okp then
+		if not brace_contact(t, true, px, py, pz, false) then
 			W.begin_style(t, "stagger")
 			return
 		end
-		local tx, ty = normalize(t.car_x - px, t.car_y - py)
-		-- the hand goes about half a metre towards the car, a little above the hip
-		t.car_x, t.car_y, t.car_z = px + tx * 0.5, py + ty * 0.5, pz + 0.08
-		local fx, fy = N.forward(h)
-		local rx, ry = fy, -fx
-		t.car_arm = if (tx * rx + ty * ry) >= 0 then K.IK_RIGHT else K.IK_LEFT
-		if t.wound_arm == t.car_arm then
+		if t.wound_arm == t.car_arm and BONE_ZONE[t.wound_tag] ~= "arm" then
 			t.wound_arm = if t.car_arm == K.IK_RIGHT then K.IK_LEFT else K.IK_RIGHT
 		end
 		t.phase = "lean"
@@ -984,7 +1419,7 @@ function Reactions.install(ctx)
 		end
 	end
 
-	function W.flinch(t: { [string]: any }, damage: number)
+	function W.flinch(t: { [string]: any }, damage: number, sure: boolean?)
 		local h = t.handle
 		if T.on_ground(t) then
 			-- lying down: no push at all, and hold the body down
@@ -992,7 +1427,7 @@ function Reactions.install(ctx)
 			return
 		end
 		P.queue(h, 0, 0, 0, cfg.max_fling, 1.0, K.LIVE_CLAMP_S)
-		if not cfg.hit_flinch or rand() > cfg.hit_flinch_chance then
+		if not cfg.hit_flinch or (not sure and rand() > cfg.hit_flinch_chance) then
 			return
 		end
 		local ms = math.clamp(200 + damage * 6, 250, 900)
@@ -1139,21 +1574,18 @@ function Reactions.install(ctx)
 		return hz
 	end
 
-	-- Which way the chest faces: 1 lying on the back, -1 face down (looked at about once a second).
-	function Fx.face_up(t: { [string]: any }): number
+	-- One on the back, minus one face down. Reuse this tick's shoulder line.
+	function Fx.face_up(t: { [string]: any }, ax: number, ay: number, az: number): number
 		if S.now < t.fx_face_t then
 			return t.fx_face
 		end
 		t.fx_face_t = S.now + 1.0
 		local h = t.handle
-		local okl, lx, ly, lz = N.bone_pos(h, K.L_UPPERARM)
-		local okr, rx, ry, rz = N.bone_pos(h, K.R_UPPERARM)
 		local okp, px, py, pz = N.bone_pos(h, K.PELVIS)
 		local okn, nx, ny, nz = N.bone_pos(h, K.NECK_BONE)
-		if okl and okr and okp and okn then
+		if okp and okn then
 			-- the front of the chest: up the spine, crossed with left shoulder to right shoulder
 			local sx, sy, sz = nx - px, ny - py, nz - pz
-			local ax, ay, az = rx - lx, ry - ly, rz - lz
 			local _, _, fz = norm3(sy * az - sz * ay, sz * ax - sx * az, sx * ay - sy * ax)
 			t.fx_face = fz
 		end
@@ -1180,7 +1612,7 @@ function Reactions.install(ctx)
 		if not (ok1 and ok2) then
 			return 0, 0
 		end
-		local face = Fx.face_up(t)
+		local face = Fx.face_up(t, s2x - s1x, s2y - s1y, s2z - s1z)
 		local down = face < -0.35
 		local mx, my = (s1x + s2x) * 0.5, (s1y + s2y) * 0.5
 		local zs, n, short = 0, 0, 0
@@ -1214,15 +1646,19 @@ function Reactions.install(ctx)
 					dx, dy, dz = ox * 0.65, oy * 0.65, 0.75
 				end
 				dx, dy, dz = norm3(dx, dy, dz)
-				-- the upper arm and the forearm each swing from how they lay towards it
-				local ux, uy, uz = norm3(lerp(st.ux, dx, p), lerp(st.uy, dy, p), lerp(st.uz, dz, p))
-				local fx, fy, fz = norm3(lerp(st.fx, dx, p), lerp(st.fy, dy, p), lerp(st.fz, dz, p))
+				-- One shoulder leads. Let the wrist follow the elbow, with
+				-- both arms arriving at full extension on the original cue.
+				local lag = if mode == "posture" and bones[3] ~= t.fx_arm then 0.07 else 0
+				local arm = ease((p - lag) / (1 - lag))
+				local wrist = ease((p - lag - 0.05) / (0.95 - lag))
+				local ux, uy, uz = norm3(lerp(st.ux, dx, arm), lerp(st.uy, dy, arm), lerp(st.uz, dz, arm))
+				local fx, fy, fz = norm3(lerp(st.fx, dx, wrist), lerp(st.fy, dy, wrist), lerp(st.fz, dz, wrist))
 				local tex, tey, tez = sx + ux * st.l1, sy + uy * st.l1, sz + uz * st.l1
 				local wob = if st.locked then math.sin(S.now * 23 + side * 2) * 0.012 else 0
 				local twx, twy, twz = tex + fx * st.l2, tey + fy * st.l2, tez + fz * st.l2 + wob
 				local dt = math.max(0.005, S.now - st.t)
 				local k = if st.locked then 1.6 else 1.0
-				local lift = if down then 0 else 0.1
+				local lift = if down then 0 else 0.1 * arm
 				local flip = tr * t.fx_flip
 				N.push_bone(h, ie, g * arm_push(tex - ex, ex, st.ex, dt, k) + rand_range(-1, 1) * tr,
 					g * arm_push(tey - ey, ey, st.ey, dt, k) + rand_range(-1, 1) * tr,
@@ -1260,18 +1696,28 @@ function Reactions.install(ctx)
 		end
 	end
 
-	-- A seizure: stiff straight legs, the arms rising slowly and reaching out while they tremble fast,
-	-- grunts and gasps; the last third fades out.
-	function Fx.seize(t: { [string]: any }, cx: number, cy: number, cz: number)
+	-- Ease the pull in and out. Easing out reduces force so gravity can
+	-- lower the arms naturally instead of pulling them back to a saved pose.
+	local function effort(t, rise: number, release: number): number
+		return ease(math.min((S.now - t.fx_start) / rise, (t.fx_end - S.now) / release))
+	end
+
+	-- Use the same rhythm at different frame rates, including the fallback.
+	local function tremor(t): number
+		local seconds = S.now - t.fx_start
+		t.fx_flip = math.sin(seconds * 42 + 0.35 * math.sin(seconds * 5))
+		return effort(t, 0.18, math.max(0.5, t.fx_end - t.fx_start) * 0.35)
+	end
+
+	function Fx.seize(t: { [string]: any })
 		local h = t.handle
 		local dur = math.max(0.5, t.fx_end - t.fx_start)
-		local fade = math.clamp((t.fx_end - S.now) / (dur * 0.35), 0.15, 1.0)
+		local fade = tremor(t)
 		local rise = math.clamp((S.now - t.fx_start) / (dur * 0.5), 0, 1)
-		t.fx_flip = -t.fx_flip -- the trembling: every update the other way
 		local g = t.fx_gain * cfg.seizure_force * fade
-		local tr = g * 0.35 * t.fx_flip
+		local tr = g * 0.35
 		-- the whole arms rise slowly, reaching up and out, trembling fast
-		local z, short = Fx.arms(t, "seize", rise * rise * (3 - 2 * rise), g, math.abs(tr))
+		local z, short = Fx.arms(t, "seize", rise, g, tr)
 		local okp, px, py = N.bone_pos(h, K.PELVIS)
 		if okp then
 			for _, foot in { K.L_FOOT, K.R_FOOT } do
@@ -1279,11 +1725,11 @@ function Reactions.install(ctx)
 				local idx = N.bone_index(t, foot)
 				if ok and idx >= 0 then
 					local lx, ly = normalize(fx - px, fy - py)
-					N.push_bone(h, idx, lx * g * 0.5, ly * g * 0.5, tr * 0.6)
+					N.push_bone(h, idx, lx * g * 0.5, ly * g * 0.5, tr * t.fx_flip * 0.6)
 				end
 			end
 		end
-		if z ~= 0 then
+		if z ~= 0 and fade >= 1 then
 			Fx.calibrate(t, z, rise > 0.3 and short > 0.15)
 		end
 		Fx.grunt(t, fade)
@@ -1294,8 +1740,7 @@ function Reactions.install(ctx)
 		if t.fx ~= "seize" then
 			return
 		end
-		local fade = math.clamp((t.fx_end - S.now) / (math.max(0.5, t.fx_end - t.fx_start) * 0.35), 0.15, 1.0)
-		t.fx_flip = -t.fx_flip
+		local fade = tremor(t)
 		local f = 0.35 * cfg.seizure_force * fade * t.fx_flip
 		N.push(t.handle, rand_range(-0.5, 0.5) * f, rand_range(-0.5, 0.5) * f, f)
 		Fx.grunt(t, fade)
@@ -1359,6 +1804,30 @@ function Reactions.install(ctx)
 		return true
 	end
 
+	-- Guard each side of the face. Use the actual shoulder line, even if
+	-- the person rolls onto one side. Never drive a hand through the floor.
+	function Fx.cover(t)
+		local h = t.handle
+		local ok, x, y, z = N.bone_pos(h, K.HEAD_BONE)
+		local left, lx, ly, lz = N.bone_pos(h, K.L_UPPERARM)
+		local right, rx, ry, rz = N.bone_pos(h, K.R_UPPERARM)
+		if not (ok and left and right) then return end
+		local ax, ay, az = rx - lx, ry - ly, rz - lz
+		local width2 = ax * ax + ay * ay + az * az
+		if width2 < 0.01 or width2 > 0.81 then return end
+		local side = 0.11 / math.sqrt(width2)
+		local power = effort(t, 0.16, 0.32)
+		local z1 = Fx.lift(t, K.L_HAND, x - ax * side, y - ay * side, z + math.max(0, 0.08 - az * side), power)
+		local z2 = Fx.lift(t, K.R_HAND, x + ax * side, y + ay * side, z + math.max(0, 0.08 + az * side), power)
+		if power < 1 then return end
+		if z1 ~= 0 and z2 ~= 0 then
+			Fx.calibrate(t, (z1 + z2) / 2, math.min(z1, z2) < z - 0.05)
+		elseif z1 ~= 0 or z2 ~= 0 then
+			local hand = if z1 ~= 0 then z1 else z2
+			Fx.calibrate(t, hand, hand < z - 0.05)
+		end
+	end
+
 	function Fx.tick(t: { [string]: any })
 		if t.fx == "" then
 			return
@@ -1368,7 +1837,7 @@ function Reactions.install(ctx)
 			Fx.stop(t)
 			return
 		end
-		if not N.is_ragdoll(h) then
+		if t.mount or t.fall_air or not N.is_ragdoll(h) then
 			return
 		end
 		if t.fx_mode == "shake" then
@@ -1384,42 +1853,31 @@ function Reactions.install(ctx)
 		if t.fx_mode == "calm" or Fx.turning(t) then
 			return
 		end
-		local okc, cx, cy, cz = N.bone_pos(h, K.CHEST)
-		if not okc then
-			return
-		end
 		if kind == "posture" then
 			-- the whole arms come up slowly to the sky, then lock stiff, trembling a little
 			local r = math.clamp((S.now - t.fx_start) / math.max(0.5, t.fx_rise), 0, 1)
-			local z, short = Fx.arms(t, "posture", r * r * (3 - 2 * r), t.fx_gain * cfg.posture_force, 0)
-			if z ~= 0 then
+			local power = effort(t, 0.22, 0.6)
+			local z, short = Fx.arms(t, "posture", r, t.fx_gain * cfg.posture_force * power, 0)
+			if z ~= 0 and power >= 1 then
 				Fx.calibrate(t, z, r > 0.3 and short > 0.15)
 			end
 		elseif kind == "cover" then
-			-- beaten on the ground: both hands up over the face
-			local okh, hx, hy, hz = N.bone_pos(h, K.HEAD_BONE)
-			if okh then
-				local z1 = Fx.lift(t, K.L_HAND, hx, hy, hz + 0.06, 1.0)
-				local z2 = Fx.lift(t, K.R_HAND, hx, hy, hz + 0.06, 1.0)
-				if z1 ~= 0 and z2 ~= 0 then
-					Fx.calibrate(t, (z1 + z2) / 2, math.min(z1, z2) < hz - 0.05)
-				elseif z1 ~= 0 then
-					Fx.calibrate(t, z1, z1 < hz - 0.05)
-				elseif z2 ~= 0 then
-					Fx.calibrate(t, z2, z2 < hz - 0.05)
-				end
-			end
-		elseif kind == "reach" then
-			-- one hand up and towards you
-			local dx, dy = normalize(S.px - cx, S.py - cy)
-			local z = Fx.lift(t, t.fx_arm, cx + dx * 0.3, cy + dy * 0.3, cz + 0.38, 1.0)
-			if z ~= 0 then
-				Fx.calibrate(t, z, z < cz + 0.2)
-			end
+			Fx.cover(t)
 		elseif kind == "seize" then
-			Fx.seize(t, cx, cy, cz)
-		elseif kind == "sit" then
-			Fx.sit(t, cx, cy, cz)
+			Fx.seize(t)
+		else
+			local okc, cx, cy, cz = N.bone_pos(h, K.CHEST)
+			if not okc then return end
+			if kind == "reach" then
+				local dx, dy = normalize(S.px - cx, S.py - cy)
+				local power = effort(t, 0.4, 0.55)
+				local z = Fx.lift(t, t.fx_arm, cx + dx * 0.3, cy + dy * 0.3, cz + 0.38, power)
+				if z ~= 0 and power >= 1 then
+					Fx.calibrate(t, z, z < cz + 0.2)
+				end
+			elseif kind == "sit" then
+				Fx.sit(t, cx, cy, cz)
+			end
 		end
 	end
 
@@ -1544,8 +2002,11 @@ function Reactions.install(ctx)
 			return
 		end
 		local moved = r.d0 - d1
+		if r.dead then
+			return -- nothing to learn from a limp body
+		end
 		if moved < 0.08 then
-			Rx.GAIN = math.min(4.0, Rx.GAIN * 1.4)
+			Rx.GAIN = math.min(1.6, Rx.GAIN * 1.4)
 		elseif d1 > r.d0 + 0.4 then
 			Rx.GAIN = math.max(0.2, Rx.GAIN * 0.7)
 		end
@@ -1567,6 +2028,9 @@ function Reactions.install(ctx)
 		end
 		local el = (S.now - r.t0) / math.max(0.05, r.until_t - r.t0)
 		local g = Rx.GAIN * cfg.reflex_force * r.k * (1 - el * 0.6)
+		if r.dead then
+			g = math.min(g * 0.5, 0.5)
+		end
 		-- the hands snap to the head
 		for _, hand in { K.L_HAND, K.R_HAND } do
 			local ok, x, y, z = N.bone_pos(h, hand)
@@ -1656,7 +2120,7 @@ function Reactions.install(ctx)
 
 	-- May a drop go here? Never on top of another one (someone bleeding in place, a crawler who
 	-- doesn't get anywhere), not too many around one place, not too many a minute. Yes: it's counted.
-	function B.drop_ok(x: number, y: number, z: number): boolean
+	function B.drop_ok(x: number, y: number, z: number, gap: number?): boolean
 		if not cfg.blood_on then
 			return false
 		end
@@ -1664,7 +2128,7 @@ function Reactions.install(ctx)
 		while #list > 0 and S.now - list[1][4] > K.DROP_KEEP_S do
 			table.remove(list, 1)
 		end
-		local gap2 = K.DROP_GAP * K.DROP_GAP
+		local gap2 = (gap or K.DROP_GAP) ^ 2
 		local near2 = K.DROPS_NEAR_R * K.DROPS_NEAR_R
 		local minute, near = 0, 0
 		for _, d in list do
@@ -1687,7 +2151,28 @@ function Reactions.install(ctx)
 		return true
 	end
 
-	-- a badly beaten face drips: a small drop under the head now and then, a few per person
+	-- A beaten face drips (Drips from): a small drop under the head every Drip every seconds. Every
+	-- punch to the head starts the time over (Drips for); then it goes on by itself, whatever they do:
+	-- fight on, walk off, run, lie there. On the move that leaves a trail.
+	function B.face_open(t: { [string]: any })
+		if not cfg.face_drips or not cfg.blood_on or t.face_hits < cfg.drip_hits then
+			return
+		end
+		if (t.drip_until or 0) <= S.now then
+			t.next_fdrip = S.now + 0.4
+			log_once("drips", string.format("blood: a beaten face drips now, about every %.1f s for %.0f s after the last punch",
+				cfg.drip_every, cfg.drip_for))
+		end
+		t.drip_until = S.now + cfg.drip_for
+	end
+
+	function B.drip_tick(t: { [string]: any })
+		if S.now >= t.next_fdrip and S.now < t.drip_until then
+			t.next_fdrip = S.now + math.max(0.3, cfg.drip_every * rand_range(0.85, 1.15))
+			B.face_drip(t)
+		end
+	end
+
 	function B.face_drip(t: { [string]: any })
 		if not cfg.face_drips or t.drip_n >= cfg.drip_max then
 			return
@@ -1698,12 +2183,12 @@ function Reactions.install(ctx)
 		if not okf then
 			return
 		end
-		if not okh or math.abs(x - fx) > 0.8 or math.abs(y - fy) > 0.8 then
+		if not okh or math.abs(x - fx) > 1.4 or math.abs(y - fy) > 1.4 then
 			x, y = fx, fy
 		end
-		x += rand_range(-0.06, 0.06)
-		y += rand_range(-0.06, 0.06)
-		if not B.drop_ok(x, y, z) then
+		x += rand_range(-0.12, 0.12)
+		y += rand_range(-0.12, 0.12)
+		if not B.drop_ok(x, y, z, K.FACE_GAP) then
 			return
 		end
 		t.drip_n += 1
@@ -1773,6 +2258,7 @@ function Reactions.install(ctx)
 				if t.face_hits >= cfg.face_from then
 					B.face(t, 0.06, cfg.face_max)
 				end
+				B.face_open(t)
 			end
 			return
 		end
@@ -1780,7 +2266,9 @@ function Reactions.install(ctx)
 			return -- the car code bloodies them once they land
 		end
 		if cls == "blunt" and head then
+			t.face_hits += 3 -- a bat opens a face sooner
 			B.face(t, 0.15, math.max(cfg.face_max, 0.9))
+			B.face_open(t)
 		end
 		-- hit spots (bats, knives, guns): the same spot again and again opens up
 		local add = if cls == "blade" then 2 else 1
@@ -1973,6 +2461,9 @@ function Reactions.install(ctx)
 			died = S.now - (S.gt_last - tod) / 1000
 		end
 		B.add_corpse({ handle = h, spots = {}, heavy = false, bleed_fast = 0, pools = 2, died_t = died })
+		if S.now - died < 4 then
+			B.laid(h, false, 0)
+		end
 	end
 
 	function B.corpse_tick(c: { [string]: any })
@@ -2003,7 +2494,10 @@ function Reactions.install(ctx)
 		c.until_t = math.max(c.until_t, S.now + 20)
 		local bone = N.last_bone(h)
 		local zone = (if bone ~= nil then BONE_ZONE[bone] else nil) or "body"
-		if zone == "head" and firing and S.now - c.died_t < 12 then
+		if cfg.anti_launch and (firing or swinging) then
+			B.laid(h, true, 0) -- a bullet jolts a body, it doesn't throw it
+		end
+		if zone == "head" and firing and S.now - c.died_t < 1.5 then
 			Rx.maybe(c, true) -- the nerves still answer: the hands snap to the head
 		end
 		if c.hits > 10 or not cfg.blood_on or cls == "fist" then
@@ -2029,7 +2523,119 @@ function Reactions.install(ctx)
 		end
 	end
 
+	-------------------------------------------------------------------------------------------------
+	-- Bodies lie still. Everything that was pushing someone ends with them, and for a while the mod looks
+	-- at each fresh body: one that suddenly slides off or spins (a late push, the game's own jolt, a
+	-- bullet) is held where it is. People still falling over, falling from somewhere, thrown by a car or
+	-- an explosion, and bodies you carry are left alone. Only with Anti-launch on (World tab).
+	-------------------------------------------------------------------------------------------------
+	B.fresh = {} :: { { [string]: any } }
+	B.FRESH_S = 12.0
+
+	-- someone died, or their body was hit. lying: down already, so nothing should move them
+	function B.laid(h: string, lying: boolean, free_until: number)
+		P.cut(h)
+		for i = #S.reflexes, 1, -1 do
+			if S.reflexes[i].h == h then
+				table.remove(S.reflexes, i)
+			end
+		end
+		if not cfg.anti_launch or C.blocked(h) then
+			return
+		end
+		local f
+		for _, b in B.fresh do
+			if b.h == h then
+				f = b
+			end
+		end
+		if f == nil then
+			if #B.fresh >= 8 then
+				table.remove(B.fresh, 1)
+			end
+			f = { h = h, t0 = S.now, next = 0, held = 0, logged = false }
+			table.insert(B.fresh, f)
+		end
+		f.lying = lying
+		f.until_t = S.now + B.FRESH_S
+		f.next = math.max(S.now + 0.1, free_until)
+		if lying and S.now >= free_until then
+			B.still(h, 0.8)
+		end
+	end
+
+	-- hold a body where it is for s seconds: no sliding, no turning
+	function B.still(h: string, s: number)
+		P.queue(h, 0, 0, 0, 0.45, 0.1, s)
+		for _, p in S.pushes do
+			if p.handle == h then
+				p.spin_until = math.max(p.spin_until or 0, S.now + s)
+			end
+		end
+	end
+
+	-- true: carry on looking at this body
+	function B.fresh_check(f: { [string]: any }): boolean
+		local h = f.h
+		if not N.exists(h) then
+			return false
+		end
+		local vx, vy, vz = N.velocity(h)
+		local hs = math.sqrt(vx * vx + vy * vy)
+		local okw, wx, wy, wz = call("ENTITY::GET_ENTITY_ROTATION_VELOCITY", "h->v3", h)
+		local w = if okw and vector_ok(wx, wy, wz) then math.sqrt(wx * wx + wy * wy + wz * wz) else 0
+		local over = not f.lying and S.now - f.t0 < 2.0 -- still falling over: that's faster
+		if hs < (if over then 2.8 else 1.3) and w < (if over then 9 else 3.0) and vz < 1.5 then
+			return true
+		end
+		-- falling from somewhere, blown away, or on the move because of you
+		if vz < -1.5 or hs > 10 or vz > 7 then
+			f.next = S.now + 0.8
+			return true
+		end
+		if N.flag("ENTITY::IS_ENTITY_ATTACHED", h) then
+			return false -- picked up
+		end
+		local near = N.dist(h)
+		if near < 12 and S.in_vehicle then
+			f.next = S.now + 0.5
+			return true
+		elseif near < 1.6 and S.player ~= nil and N.speed(S.player) > 0.7 and S.now - S.shot_t > 1 and S.now - S.melee_t > 1 then
+			return true -- you drag it, or walk into it
+		end
+		f.held += 1
+		B.still(h, 0.5)
+		if f.held == 1 then
+			S.stats.stilled += 1
+		end
+		if cfg.log_hits and not f.logged then
+			f.logged = true
+			log(string.format("body held still: it slid at %.1f m/s and turned at %.1f, %.1f s after it died", hs, w,
+				S.now - f.t0))
+		else
+			log_once("fresh", string.format("bodies: one that slid off or spun after it died was held still (%.1f m/s, turn %.1f)",
+				hs, w))
+		end
+		return f.held < 40
+	end
+
+	function B.fresh_tick()
+		local list = B.fresh
+		for i = #list, 1, -1 do
+			local f = list[i]
+			if S.now >= f.until_t then
+				table.remove(list, i)
+			elseif S.now >= f.next then
+				f.next = S.now + 0.1
+				if not B.fresh_check(f) then
+					table.remove(list, i)
+				end
+			end
+		end
+	end
+
 	function B.update_corpses()
+		B.fresh_tick()
 		local list = S.corpses
 		local budget = math.min(2, #list)
 		while budget > 0 and #list > 0 do
@@ -2062,6 +2668,135 @@ function Reactions.install(ctx)
 	function F.unlock(t: { [string]: any })
 		t.rag_lock = false
 		call("PED::SET_PED_CAN_RAGDOLL", "h,b->", t.handle, true)
+	end
+
+	-- The most health one punch takes: it needs 25 of them or more, so a fight ends with the counted
+	-- knockout and not with a lucky number of the game's (4 to 90 a punch, the most on the ground).
+	function F.punch_cap(t: { [string]: any }): number
+		return math.max(1, math.floor(T.real_max(t) * 0.04 * math.max(1, cfg.fist_damage / 0.3) + 0.001))
+	end
+
+	-- The game's knockout in one blow. In a fight that's already going it counts as one hard punch: down
+	-- for a moment, then up again. On someone who never saw it coming, it stays what it is. True when it
+	-- became a hard punch.
+	function F.hard_blow(t: { [string]: any }, hit: { [string]: any }): boolean
+		if (hit.cls ~= "fist" and hit.cls ~= "blunt") or not cfg.fight_on or not cfg.ko_on or not cfg.fist_ko then
+			return false
+		end
+		if t.state == "watch" and t.punches < 1 and F.unaware(t) then
+			return false
+		end
+		if hit.cls == "fist" and N.flag("PED::IS_PED_BEING_STEALTH_KILLED", t.handle) then
+			return false
+		end
+		hit.takedown, hit.soft = false, true
+		t.unko_until = S.now + 4.0
+		return true
+	end
+
+	-- The game may have put them in its own knocked-out state with that blow: out of it again.
+	function F.unko_tick(t: { [string]: any })
+		if S.now >= (t.unko_next or 0) then
+			t.unko_next = S.now + 0.25
+			if N.flag("PED::WAS_PED_KNOCKED_OUT", t.handle) then
+				call("PED::_REMOVE_KNOCKED_OUT_STATE", "h->", t.handle)
+				log_once("unko", "fight: the game had knocked someone out with one punch; the fight goes on")
+			end
+		end
+		if S.now >= t.unko_until then
+			t.unko_until = nil
+		end
+	end
+
+	-- a hard punch: off their feet for a moment, a good deal closer to a knockout, then back up
+	function F.floored(t: { [string]: any }, hit: { [string]: any })
+		t.ko_frac += 2.0 / math.max(1, if hit.cls == "fist" then t.need_fist else t.need_bat)
+		F.tire(t, 0.1)
+		if t.ko_frac >= 1 then
+			F.knockout(t, if hit.cls == "blunt" then "bat" else "fist", "knocked out")
+			return
+		end
+		W.fall(t, rand_range(1100, 2000), cfg.lurch_force * 0.5)
+		t.floor_until = S.now + 3.0
+		t.slip_checked = true
+		N.voice(t, "hit", 0.4)
+		S.last_event = "floored by a hard punch, gets back up"
+	end
+
+	-- Fights back, and keeps at it: the game's own "run from a losing fight" is off for them until they
+	-- give up or the mod lets them go.
+	function F.fight(t: { [string]: any })
+		local h = t.handle
+		if S.player == nil then
+			return
+		end
+		if not t.brave_on then
+			t.brave_on = true
+			call("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", h, 7, true) -- always fights
+			call("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", h, 43, true) -- doesn't run from it
+		end
+		t.fought_back = true
+		t.fight_next = S.now + 1.5
+		N.fight(h, S.player)
+	end
+
+	function F.calm(t: { [string]: any })
+		if t.brave_on then
+			t.brave_on = false
+			call("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", t.handle, 7, false)
+			call("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", t.handle, 43, false)
+		end
+	end
+
+	-- in a fight with you: after a fall, a wobble or a lost task they come at you again
+	function F.keep_fighting(t: { [string]: any })
+		if S.now < (t.fight_next or 0) or S.player == nil then
+			return
+		end
+		t.fight_next = S.now + 1.0
+		if N.dist(t.handle) > 15 or not T.upright(t) then
+			return
+		end
+		local ok, on = call("PED::IS_PED_IN_COMBAT", "h,h->b", t.handle, S.player)
+		if ok and on ~= true then
+			F.fight(t)
+		end
+	end
+
+	-- You have hold of them (the game's grapple, standing or on top). Nothing of the mod may throw them
+	-- off their feet then: it pushed you off and ended it.
+	function F.clinched(t: { [string]: any }): boolean
+		if S.player == nil or S.weapon_cls ~= "fist" or S.in_vehicle then
+			return false
+		end
+		if S.now >= (t.clinch_next or 0) then
+			t.clinch_next = S.now + 0.15
+			t.clinch = N.dist(t.handle) < 2.2 and N.flag("PED::GET_PED_IS_GRAPPLING", S.player)
+				and N.flag("PED::GET_PED_IS_BEING_GRAPPLED", t.handle)
+		end
+		return t.clinch == true
+	end
+
+	-- a punch while you hold them: it hurts, bleeds and counts, and only the knockout itself ends it
+	function F.clinch_hit(t: { [string]: any }, hit: { [string]: any }, hp: number)
+		log_once("clinch", "fight: punches in a hold are counted, nothing pulls you apart until the knockout")
+		t.punches += 1
+		t.last_punch = S.now
+		B.on_hit(t, hit)
+		F.ko_points(t, hit, if hit.soft then 2 else 1)
+		F.tire(t, 0.04)
+		if cfg.ko_on and cfg.fist_ko and (t.ko_frac >= 1 or hp - t.buffer <= 1) then
+			t.let_go = true
+			W.start_ko(t, "fist", "knocked out in a hold")
+			F.ko_fx()
+			return
+		elseif hp - t.buffer <= 0 then
+			t.let_go = true
+			W.collapse(t, 0, "beaten to death in a hold")
+			return
+		end
+		N.voice(t, "hit", 0.6)
+		S.last_event = "punched in a hold (" .. hit.zone .. ")"
 	end
 
 	function F.ko_points(t: { [string]: any }, hit: { [string]: any }, mult: number?)
@@ -2113,12 +2848,20 @@ function Reactions.install(ctx)
 		end
 		t.punches += 1
 		t.last_punch = S.now
+		-- a fair fight (they know, or it isn't the first punch): the game's one-punch knockouts are off
+		if not bat and cfg.guard_on and (t.punches >= 2 or not F.unaware(t)) then
+			T.flag_on(t, "knockout")
+			T.flag_on(t, "finisher")
+		end
 		if hit.takedown then
 			if not bat and cfg.ko_on and cfg.fist_ko then
 				W.start_ko(t, "fist", "taken down")
 			else
 				W.collapse(t, 0.5, "takedown")
 			end
+			return true
+		elseif hit.soft and not lethal then
+			F.floored(t, hit)
 			return true
 		end
 		-- a sucker punch: the first punch to the head of someone who isn't fighting you can drop them
@@ -2183,16 +2926,16 @@ function Reactions.install(ctx)
 			* (if t.gassed then 1.6 else 1.0)) then
 			W.fall(t, rand_range(900, 1600), cfg.lurch_force * 0.5)
 			t.floor_until = S.now + 4.0
-			t.slips = 0
+			t.slip_checked = false
 			N.voice(t, "hit", 0.5)
 			S.last_event = "knocked down"
 			F.escalate(t)
 			return true
 		end
+		F.respond(t)
 		if F.maybe_quit(t) or F.escalate(t) then
 			return true
 		end
-		F.respond(t)
 		if rand() < 0.45 then
 			N.voice(t, "hit", 0.8)
 		end
@@ -2300,13 +3043,13 @@ function Reactions.install(ctx)
 	-- falls, grabbing a car or a wall, fights on the ground, giving up, round two, pulling a weapon,
 	-- punching the weapon away, and what they do after a beating.
 	-------------------------------------------------------------------------------------------------
-	-- knockout toughness, knockdowns, rocked, stamina use, fights back (first punch), gives up
+	-- knockout toughness, knockdowns, rocked, stamina use, fights back (each of the first punches), gives up
 	F.TYPES = {
-		normal = { ko = 1.0, down = 1.0, rock = 1.0, stam = 1.0, fight = 0.3, quit = 0.3 },
-		brawler = { ko = 1.3, down = 0.7, rock = 0.8, stam = 0.8, fight = 0.9, quit = 0.08 },
-		boxer = { ko = 1.25, down = 0.5, rock = 0.6, stam = 0.6, fight = 0.9, quit = 0.05 },
-		coward = { ko = 0.8, down = 1.2, rock = 1.3, stam = 1.3, fight = 0.05, quit = 0.9 },
-		drunk = { ko = 0.9, down = 2.0, rock = 1.6, stam = 1.4, fight = 0.5, quit = 0.25 },
+		normal = { ko = 1.0, down = 1.0, rock = 1.0, stam = 1.0, fight = 0.6, quit = 0.3 },
+		brawler = { ko = 1.3, down = 0.7, rock = 0.8, stam = 0.8, fight = 1.0, quit = 0.08 },
+		boxer = { ko = 1.25, down = 0.5, rock = 0.6, stam = 0.6, fight = 1.0, quit = 0.05 },
+		coward = { ko = 0.8, down = 1.2, rock = 1.3, stam = 1.3, fight = 0.15, quit = 0.9 },
+		drunk = { ko = 0.9, down = 1.6, rock = 1.6, stam = 1.4, fight = 0.7, quit = 0.25 },
 		hothead = { ko = 1.1, down = 0.9, rock = 1.0, stam = 1.0, fight = 1.0, quit = 0.03 },
 	}
 
@@ -2411,7 +3154,7 @@ function Reactions.install(ctx)
 
 	-- Rocked: jelly legs after a big punch. They wobble and stagger, maybe to a car or a wall to hold
 	-- on, and can't fight back for a few seconds. pending: out on their feet, a knockout in a moment.
-	function F.start_rocked(t: { [string]: any }, pending: boolean)
+	function F.start_rocked(t: { [string]: any }, pending: boolean, test_brace: boolean?)
 		local h = t.handle
 		Fx.stop(t)
 		t.state = "rocked"
@@ -2423,7 +3166,7 @@ function Reactions.install(ctx)
 		t.drunk = true
 		N.drunk(h, true, 0.9)
 		W.take_control(h)
-		if not pending and chance(cfg.grab_chance) and F.try_brace(t) then
+		if not pending and (test_brace or chance(cfg.grab_chance)) and F.try_brace(t) then
 			t.end_t = S.now + 6.0
 		else
 			W.stagger_away(t)
@@ -2468,8 +3211,10 @@ function Reactions.install(ctx)
 	function F.brace_tick(t: { [string]: any })
 		local h = t.handle
 		if t.brace == "lean" then
-			if T.upright(t) then
+			if still_braced(t, t.brace_car) then
 				W.ik(h, t.car_arm, t.car_x, t.car_y, t.car_z)
+			else
+				t.brace, t.need_task = "", true
 			end
 			return
 		end
@@ -2477,14 +3222,13 @@ function Reactions.install(ctx)
 		if not okp then
 			return
 		end
-		local tx, ty, reach = t.car_x, t.car_y, 0.85
+		local tx, ty, reach = t.car_x, t.car_y, 0.68
 		local el = S.now - t.phase_t
 		if math.sqrt((tx - px) ^ 2 + (ty - py) ^ 2) < reach or el > 3.5 or (el > 1.0 and N.speed(h) < 0.2) then
-			-- hold on: a hand on it
-			local dx, dy = normalize(tx - px, ty - py)
-			t.car_z = pz + (if t.brace_car then 0.08 else 0.25)
-			local fx, fy = N.forward(h)
-			t.car_arm = if (dx * fy - dy * fx) >= 0 then K.IK_RIGHT else K.IK_LEFT
+			if not brace_contact(t, t.brace_car, px, py, pz, false) then
+				t.brace, t.need_task = "", true
+				return
+			end
 			t.brace = "lean"
 			t.end_t = S.now + rand_range(1.5, 3.5)
 			call("PED::SET_PED_CAN_ARM_IK", "h,b->", h, true)
@@ -2497,6 +3241,7 @@ function Reactions.install(ctx)
 	-- punched while on the ground: hands over the face, a plea; the next try to get up may fail
 	function F.ground_hit(t: { [string]: any })
 		if cfg.ground_fight then
+			if S.now >= t.floor_until then t.slip_checked = false end
 			t.floor_until = math.max(t.floor_until, S.now + rand_range(2.5, 4.5))
 			if t.fx == "" then
 				Fx.start(t, "cover", rand_range(1.5, 3.0))
@@ -2621,7 +3366,7 @@ function Reactions.install(ctx)
 		-- Count one real damage event. Limit a finishing blow to 10% of the
 		-- unbuffered maximum, never give back more HP than the hit cost.
 		local head = hit.zone == "head" or hit.zone == "neck"
-		local scaled = math.floor(hit.raw * cfg.fist_damage * (if head then cfg.fist_head else cfg.fist_body) + 0.5)
+		local scaled = math.floor((hit.lost or hit.raw) * cfg.fist_damage * (if head then cfg.fist_head else cfg.fist_body) + 0.5)
 		local before = t.last_hp - t.buffer
 		-- Several damage updates from one impact should count as one punch.
 		local new_punch = not t.mount or S.now - t.last_punch >= 0.15
@@ -2669,25 +3414,35 @@ function Reactions.install(ctx)
 
 	-- on the floor in a fight: covering up, and slipping back down once while getting up
 	function F.floor_tick(t: { [string]: any })
-		Fx.tick(t)
 		local h = t.handle
-		if cfg.ground_fight and t.slips < 1 and S.now < t.floor_until and N.getting_up(h) and chance(0.4) then
-			t.slips += 1
-			N.ragdoll(h, K.RELAX, 500, 900)
-			N.voice(t, "moan", 0.8)
-			S.last_event = "tried to get up, fell back"
+		if not cfg.ground_fight then
+			if t.fx == "cover" then Fx.stop(t) end
+			return
 		end
+		if (not t.slip_checked or t.fx == "cover") and N.getting_up(h) then
+			if t.fx == "cover" then Fx.stop(t) end
+			if not t.slip_checked and S.now < t.floor_until then
+				-- One roll per knockdown, even when the get-up spans many frames.
+				t.slip_checked = true
+				if chance(0.4) and N.ragdoll(h, K.RELAX, 500, 900) then
+					N.voice(t, "moan", 0.8)
+					S.last_event = "tried to get up, fell back"
+				end
+			end
+			return
+		end
+		Fx.tick(t)
 	end
 
-	-- Gives up (cowards soonest, the more beaten or out of breath the likelier): begs with the hands
-	-- up, backs off, or limps away. Some come back for round two.
+	-- Gives up, but only once they're half beaten (cowards after a third; the more beaten the likelier):
+	-- begs with the hands up, backs off, or limps away. Some come back for round two.
 	function F.maybe_quit(t: { [string]: any }): boolean
 		if t.gave_up or cfg.give_up <= 0 or S.player == nil then
 			return false
 		end
 		local ty = F.TYPES[t.ftype] or F.TYPES.normal
-		local beaten = math.max(t.ko_frac, 1 - t.stam)
-		if beaten < 0.3 or not chance(ty.quit * cfg.give_up * beaten) then
+		local from = if t.ftype == "coward" then 0.3 else 0.5
+		if t.ko_frac < from or not chance(ty.quit * cfg.give_up * (t.ko_frac + (if t.gassed then 0.2 else 0) - from + 0.1)) then
 			return false
 		end
 		F.quit(t)
@@ -2698,6 +3453,7 @@ function Reactions.install(ctx)
 		local h = t.handle
 		local p = S.player
 		t.gave_up = true
+		F.calm(t)
 		S.stats.gaveup += 1
 		if t.rag_lock then
 			F.unlock(t)
@@ -2729,7 +3485,7 @@ function Reactions.install(ctx)
 		t.fought_back = true
 		t.stam = math.max(t.stam, 0.7)
 		t.gassed = false
-		N.fight(h, S.player)
+		F.fight(t)
 		N.voice(t, "scream", 0.3)
 		S.last_event = "back for round two"
 	end
@@ -2753,8 +3509,7 @@ function Reactions.install(ctx)
 		if t.rag_lock then
 			F.unlock(t)
 		end
-		t.fought_back = true
-		N.fight(h, S.player)
+		F.fight(t)
 		N.voice(t, "scream", 0.3)
 		S.last_event = string.format("%s pulls a weapon (0x%08X)", t.ftype, w)
 		if cfg.log_hits then
@@ -2763,15 +3518,14 @@ function Reactions.install(ctx)
 		return true
 	end
 
-	-- the first punch: fighter types that fight back do it now
+	-- the first punches: most of them hit back now
 	function F.respond(t: { [string]: any })
-		if t.punches ~= 1 or not cfg.fight_types or t.fought_back or S.player == nil then
+		if t.punches > 5 or not cfg.fight_types or t.fought_back or t.gave_up or S.player == nil then
 			return
 		end
 		local ty = F.TYPES[t.ftype] or F.TYPES.normal
 		if chance(ty.fight) then
-			t.fought_back = true
-			N.fight(t.handle, S.player)
+			F.fight(t)
 			if t.ftype == "drunk" then
 				N.drunk(t.handle, true, 0.4)
 			end
@@ -2835,9 +3589,14 @@ function Reactions.install(ctx)
 		if t.floor_until > S.now or t.fx ~= "" then
 			F.floor_tick(t)
 		end
-		local need_up = t.snap_until > S.now or (t.face_hits >= cfg.drip_hits and S.now >= t.next_fdrip)
+		local fighting = t.fought_back and not t.gave_up
+		if fighting and S.now - t.last_punch < 15 then
+			F.keep_fighting(t)
+		end
+		local over = if fighting then 20 else 8 -- this long after the last punch it's over
+		local need_up = t.snap_until > S.now
 			or (t.round2_t > 0 and S.now >= t.round2_t)
-			or (not t.after_done and t.punches >= 6 and t.ko_frac >= 0.35 and S.now - t.last_punch > 8)
+			or (not t.after_done and t.punches >= 6 and t.ko_frac >= 0.35 and S.now - t.last_punch > over)
 		if not need_up then
 			return false
 		end
@@ -2845,11 +3604,10 @@ function Reactions.install(ctx)
 		if t.snap_until > S.now and up then
 			F.snap(t)
 		end
-		F.drip_check(t, up)
 		if t.round2_t > 0 and S.now >= t.round2_t then
 			F.round_two(t)
 		end
-		if not t.after_done and t.punches >= 6 and t.ko_frac >= 0.35 and S.now - t.last_punch > 8 and up then
+		if not t.after_done and t.punches >= 6 and t.ko_frac >= 0.35 and S.now - t.last_punch > over and up then
 			t.after_done = true
 			if chance(cfg.aftermath) then
 				F.aftermath(t, "after the fight")
@@ -2857,16 +3615,6 @@ function Reactions.install(ctx)
 			end
 		end
 		return false
-	end
-
-	-- a badly beaten face drips now and then while they're on their feet
-	function F.drip_check(t: { [string]: any }, up: boolean)
-		if t.face_hits >= cfg.drip_hits and S.now >= t.next_fdrip then
-			t.next_fdrip = S.now + rand_range(2.0, 5.0)
-			if up then
-				B.face_drip(t)
-			end
-		end
 	end
 
 	-------------------------------------------------------------------------------------------------
@@ -2884,9 +3632,10 @@ function Reactions.install(ctx)
 				W.collapse(t, 0.5, "rocked: beaten to death")
 				return
 			end
-			F.ko_points(t, hit, 1.8) -- rocked: out sooner
+			F.ko_points(t, hit, if hit.soft then 2.5 else 1.3) -- rocked: out sooner
 			F.tire(t, 0.06)
-			if hit.takedown or (lethal and cfg.ko_on and cfg.fist_ko) or (not lethal and cfg.ko_on and head and (t.ko_frac >= 1 or chance(0.35))) then
+			if hit.takedown or (lethal and cfg.ko_on and cfg.fist_ko)
+				or (not lethal and cfg.ko_on and head and (t.ko_frac >= 1 or (t.ko_frac >= 0.85 and chance(0.3)))) then
 				t.ko_pending = false
 				t.hard_fall = cfg.hard_fall and F.facing(t)
 				W.start_ko(t, cause, "rocked, then knocked out")
@@ -2897,7 +3646,7 @@ function Reactions.install(ctx)
 				W.start_dying(t, hit.bone)
 				return
 			end
-			if chance(0.25) then
+			if hit.soft or chance(0.12) then
 				W.fall(t, rand_range(900, 1500), cfg.lurch_force * 0.4)
 			end
 			N.voice(t, "hit", 0.5)
@@ -2928,16 +3677,16 @@ function Reactions.install(ctx)
 				t.state = "watch"
 				t.brace = ""
 				t.seen_t = S.now
-				if t.fought_back and S.player ~= nil then
-					N.fight(h, S.player) -- back into it
+				if t.fought_back and not t.gave_up then
+					F.fight(t) -- back into it
 				end
 			end
 			return
 		end
-		if t.brace ~= "" then
+		local up, steady = W.footing(t)
+		if up and t.brace ~= "" then
 			F.brace_tick(t)
 		end
-		local up = T.upright(t)
 		if up and t.need_task then
 			t.need_task = false
 			if t.brace == "lean" then
@@ -2949,7 +3698,7 @@ function Reactions.install(ctx)
 			end
 		end
 		-- jelly legs: short wobbles (not while holding on)
-		if t.brace ~= "lean" and S.now >= t.next_lurch then
+		if steady and t.brace ~= "lean" and S.now >= t.next_lurch then
 			t.next_lurch = S.now + rand_range(0.7, 1.4)
 			if rand() < 0.7 then
 				W.lurch(t, cfg.stagger_lurch_force * 0.4, rand_range(250, 450))
@@ -2958,7 +3707,6 @@ function Reactions.install(ctx)
 		if up and t.snap_until > S.now then
 			F.snap(t)
 		end
-		F.drip_check(t, up)
 	end
 	-------------------------------------------------------------------------------------------------
 	-- Panic and shock: what someone you shoot does next (everyone else reacts the game's own way).
@@ -3131,11 +3879,14 @@ function Reactions.install(ctx)
 			end
 			return
 		end
-		local up = T.upright(t)
+		local up, steady = W.footing(t)
 		if up then
 			if t.need_task then
 				t.need_task = false
 				Pn.flee(t)
+			end
+			if (t.sore or 0) > 0 then
+				W.sore_pace(t, 0.6) -- scared: faster than that wound should let them
 			end
 			W.hands(t)
 		end
@@ -3144,7 +3895,7 @@ function Reactions.install(ctx)
 			N.sound(h, if rand() < 0.8 then "scream" else "plead")
 		end
 		-- tripping while running hurt
-		if up and S.now >= t.next_fall then
+		if steady and S.now >= t.next_fall then
 			t.next_fall = S.now + rand_range(2.5, 5.0)
 			if chance(cfg.panic_trip) and N.speed(h) > 2.0 then
 				W.stumble(t)
@@ -3168,9 +3919,9 @@ function Reactions.install(ctx)
 			end
 			return
 		end
-		local up = T.upright(t)
+		local up, steady = W.footing(t)
 		if t.kind == "charge" then
-			if t.phase == "" and S.now >= t.next_check and S.player ~= nil then
+			if up and t.phase == "" and S.now >= t.next_check and S.player ~= nil then
 				t.next_check = S.now + 0.3
 				if N.dist(h) < 2.6 then
 					-- close enough: swinging at you, screaming
@@ -3179,7 +3930,7 @@ function Reactions.install(ctx)
 					call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, false)
 					N.fight(h, S.player)
 					t.end_t = math.min(t.end_t, S.now + rand_range(4, 7))
-				elseif up and t.need_task then
+				elseif t.need_task then
 					t.need_task = false
 					call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", h, S.player, -1, 1.2, 3.0)
 				end
@@ -3192,7 +3943,7 @@ function Reactions.install(ctx)
 				Pn.wander(t)
 			end
 			W.hands(t)
-			if S.now >= t.next_fall then
+			if steady and S.now >= t.next_fall then
 				t.next_fall = S.now + rand_range(4, 8)
 				if chance(0.3) then
 					W.lurch(t, cfg.stagger_lurch_force * 0.4, cfg.lurch_pulse_ms * 0.5)
@@ -3204,7 +3955,6 @@ function Reactions.install(ctx)
 			-- screaming (charging: now and then for help)
 			N.sound(h, if rand() < (if t.kind == "charge" then 0.7 else 0.4) then "scream" else "plead")
 		end
-		F.drip_check(t, up)
 	end
 	-------------------------------------------------------------------------------------------------
 	-- Falls (v7.3). Someone the mod watches falls from a height and lands: the speed they hit the
@@ -3462,7 +4212,7 @@ function Reactions.install(ctx)
 		local h = t.handle
 		N.move_limit(h, 1.0)
 		t.leg_next = S.now + rand_range(4.0, 10.0)
-		if N.speed(h) < 1.0 or N.is_ragdoll(h) or t.floor_until > S.now then
+		if N.speed(h) < 1.0 or not T.upright(t) or t.floor_until > S.now then
 			t.leg_next = S.now + 1.0
 			return
 		end
@@ -3610,7 +4360,7 @@ function Reactions.install(ctx)
 			local s = if t.car_arm == K.IK_RIGHT then 0.3 else -0.3
 			x, y = x - nx * (d - 0.04), y - ny * (d - 0.04)
 			t.car_x, t.car_y, t.car_z = x + ny * s, y - nx * s, z + 0.05
-			if t.wound_arm == t.car_arm then
+			if t.wound_arm == t.car_arm and BONE_ZONE[t.wound_tag] ~= "arm" then
 				t.wound_arm = if s > 0 then K.IK_LEFT else K.IK_RIGHT
 			end
 			N.move_limit(h, 0.0)
@@ -3828,16 +4578,18 @@ function Reactions.install(ctx)
 	-- No limits (Main tab): people the game protects can be hurt and die (Kill anyone, Allies too),
 	-- and a try at guns where the game puts them away (Guns anywhere)
 	-------------------------------------------------------------------------------------------------
-	-- The 1.0.2.1 VISE profile has no matching getters for invincibility or
-	-- relationship-group restrictions. Leave them alone. Only undo changes
-	-- we can observe, and keep newly added damage proofs when restoring.
+	-- "Can't be damaged" and damage proofs can be read, so they come off at once and go back as they
+	-- were (newly added proofs are kept). God mode and "only this group can hurt them" can't be read:
+	-- those come off when a hit of yours takes no health (Rl.dud, Rl.open), and go back only for people
+	-- who surely had them: a wrong guess must never make an ordinary person immortal.
 	Rl.grp = nil :: string? -- your group (people at your side)
 	Rl.grp_t = -1
 	Rl.count = 0 -- people whose protection came off
 	Rl.logged = 0
 	Rl.sum_t = 0
 	Rl.sum_n = 0
-	Rl.still = 0 -- hit, but no health lost: still protected
+	-- how far Rl.open had to go and if that's sure, for when they're watched again
+	Rl.found = {} :: { [string]: { step: number, sure: boolean } }
 	Rl.allies = 0
 	Rl.gun_t = 0
 	Rl.gun_on = 0 -- times the game's weapon choice was switched back on
@@ -3881,6 +4633,16 @@ function Reactions.install(ctx)
 				t.orig_no_dmg = false
 			end
 		end
+		local found = Rl.found[h]
+		if t.inv == 1 and found and found.sure then
+			call("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", h, true)
+		elseif t.inv == 2 and found and found.sure then
+			local okg, rel = call("PED::GET_PED_RELATIONSHIP_GROUP_HASH", "h->u32", S.player)
+			if okg and type(rel) == "number" and rel ~= 0 then
+				call("ENTITY::SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP", "h,b,u32->", h, false, rel)
+			end
+		end
+		t.inv = 0
 		local removed = t.orig_proofs or 0
 		if removed ~= 0 then
 			local mask = proof_mask(h)
@@ -3912,8 +4674,126 @@ function Reactions.install(ctx)
 		return table.concat(parts, ", ")
 	end
 
-	-- Takes the game's protection off a watched person (fresh: watched from just now, no hit yet).
-	function Rl.unprotect(t: { [string]: any }, hp: number, fresh: boolean)
+	-- step 1: god mode, step 2: the limits to one group as well
+	local function take_off(h: string, step: number)
+		call("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", h, false)
+		if step < 2 then
+			return
+		end
+		local ok, rel = call("PED::GET_PED_RELATIONSHIP_GROUP_HASH", "h->u32", S.player)
+		if ok and type(rel) == "number" and rel ~= 0 then
+			call("ENTITY::SET_ENTITY_ONLY_DAMAGED_BY_RELATIONSHIP_GROUP", "h,b,u32->", h, false, rel)
+			call("ENTITY::SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP", "h,b,u32->", h, true, rel)
+		end
+	end
+
+	-- True when a hit of yours landed on them and took no health. The game's damage record says who hit
+	-- them; it only counts when it was seen empty since their health last moved. For guns, four shots
+	-- with the crosshair on their body and no harm done count too, in case the game keeps no record of
+	-- hits on protected people. A vest that took the hit isn't protection, and a blocked punch isn't
+	-- either (three in a row). The second result: the record alone says so, for a shot or a car.
+	function Rl.dud(t: { [string]: any }, hp: number): (boolean, boolean?)
+		if hp < t.last_hp or t.state == "car" or S.now < t.grace_until then
+			t.rec_ok, t.duds, t.dud_t = false, 0, 0
+			return false
+		end
+		local gun = S.weapon_cls == "gun"
+		local driving = S.in_vehicle and S.veh_speed > 8
+		if (t.hurt and t.inv == 0) or t.prot_ally or t.mount
+			or not (driving or S.now - (if gun then S.shot_t else S.melee_t) < 0.6) then
+			return false
+		end
+		local h = t.handle
+		local landed, sure = false, false
+		if S.now - t.dud_s > 8 then
+			t.duds = 0
+		end
+		local ok, rec = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h, S.player, true, true)
+		if ok and rec ~= true then
+			t.rec_ok, t.dud_t = true, 0
+		elseif ok and not t.rec_ok then
+			call("ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY", "h->", h) -- an old one
+		elseif ok then
+			if t.dud_t == 0 then
+				t.dud_t = S.now -- the health may still follow
+			elseif S.now - t.dud_t >= 0.1 then
+				landed, sure = true, gun or driving
+				if not sure then
+					call("ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY", "h->", h)
+					t.rec_ok, t.dud_t, t.dud_s = false, 0, S.now
+					t.duds += 1
+					landed = t.duds >= 3
+				end
+			end
+		end
+		if gun and not landed and S.now - S.shot_t < 0.05 and S.now - t.dud_s > 0.15 and Scan.on_h == h
+			and S.now - Scan.on_t < 0.1 and N.dist(h) < 30 then
+			t.dud_s = S.now
+			t.duds += 1
+			landed = t.duds > (if t.inv == 3 then 1 else 3)
+		end
+		if landed then
+			local vest = Rl.armour(h)
+			local took = vest < t.vest
+			t.vest = vest
+			if took then
+				t.rec_ok, t.duds, t.dud_t = false, 0, 0
+				return false
+			end
+		end
+		return landed, sure
+	end
+
+	function Rl.armour(h: string): number
+		local ok, a = call("PED::_GET_PED_TOTAL_ARMOUR", "h->f32", h)
+		return if ok and type(a) == "number" and a > 0 then a else 0
+	end
+
+	-- Gets past protection that can't be read, one step further each time: god mode, the group limits,
+	-- and if neither was it, the mod takes the health itself from then on. The hit that showed it counts:
+	-- it takes about what a body shot (or a blow) takes. Returns the health that leaves.
+	function Rl.open(t: { [string]: any }, hp: number, sure: boolean?): number
+		local h = t.handle
+		-- it had worked and the game put it back: the same again
+		local step = if t.inv > 0 and t.hurt then t.inv else math.min(3, t.inv + 1)
+		take_off(h, step)
+		local found = Rl.found[h]
+		if found == nil then
+			for k in Rl.found do
+				if not N.exists(k) then
+					Rl.found[k] = nil
+				end
+			end
+			Rl.count += 1
+			found = { step = 0, sure = false }
+			Rl.found[h] = found
+		end
+		if found.step ~= step and Rl.logged < 12 then
+			Rl.logged += 1
+			log("kill anyone: your hit took no health: " .. (if step == 1 then "god mode comes off"
+				elseif step == 2 then "still none, the limits to one group come off too"
+				else "still none, so the mod takes the health itself"))
+		end
+		found.sure = sure == true or (found.sure and found.step == step)
+		found.step = step
+		t.inv, t.unprot, t.hurt, t.open_t = step, true, false, S.now
+		t.rec_ok, t.duds, t.dud_t = false, 0, 0
+		local part = if S.weapon_cls == "gun" or S.in_vehicle then 0.45 else 0.12
+		local left = math.max(1, hp - math.max(10, math.floor(t.base_max * part)))
+		N.set_health(h, left)
+		return left
+	end
+
+	-- Your hit took health. Right after their protection came off, that proves it was there.
+	function Rl.felt(t: { [string]: any })
+		if t.inv > 0 and not t.hurt and S.now - t.open_t < 3 then
+			Rl.found[t.handle].sure = true
+		end
+		t.hurt = true
+	end
+
+	-- Takes the protection that can be read off a watched person.
+	function Rl.unprotect(t: { [string]: any }, _hp: number, _fresh: boolean)
 		local h = t.handle
 		t.prot_t = S.now + 1
 		if not cfg.kill_allies and Rl.ally(h) then
@@ -3928,6 +4808,14 @@ function Reactions.install(ctx)
 			return
 		end
 		t.prot_ally = false
+		if t.duds == 0 and t.dud_t == 0 then
+			t.vest = Rl.armour(h)
+		end
+		local found = Rl.found[h]
+		if found and t.inv == 0 then
+			take_off(h, found.step) -- known from before: the next hit counts right away
+			t.inv, t.unprot = found.step, true
+		end
 		-- Read both properties before either setter can affect the other.
 		local okd, can = call("ENTITY::GET_ENTITY_CAN_BE_DAMAGED", "h->b", h)
 		local mask = proof_mask(h)
@@ -3951,19 +4839,6 @@ function Reactions.install(ctx)
 			if Rl.logged < 6 then
 				Rl.logged += 1
 				log("kill anyone: took the game's protection off someone near you (" .. table.concat(what, "; ") .. ")")
-			end
-		end
-		-- you just fired and they were hit, but lost no health: protected deeper than a script reaches
-		if not fresh and S.now - S.shot_t < 1.5 and hp >= t.last_hp then
-			local okh, hit = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h,
-				S.player or ZERO_HANDLE, true, true)
-			if okh and hit == true then
-				call("ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY", "h->", h)
-				Rl.still += 1
-				if Rl.still <= 3 then
-					log("kill anyone: someone was hit but lost no health: the game still protects them in a way a "
-						.. "script can't change")
-				end
 			end
 		end
 		if Rl.count ~= Rl.sum_n and S.now >= Rl.sum_t then
@@ -4090,7 +4965,9 @@ function Reactions.install(ctx)
 		if t.rag_lock then
 			F.unlock(t)
 		end
+		Fx.stop(t)
 		call("PED::SET_CORPSE_RAGDOLL_FRICTION", "h,f32->", h, cfg.corpse_grip)
+		B.laid(h, T.on_ground(t), t.free_until)
 		local sn = cfg.sn_on and S.gun == 5 and S.now - S.shot_t < 0.6
 		if sn then
 			-- a sniper kill the game made (its headshots kill whatever the health): no push and no flip
@@ -4191,12 +5068,12 @@ function Reactions.install(ctx)
 		if zone == "head" then
 			S.stats.headshots += 1
 			if hit.cls == "gun" and t.hmult then
-				T.check_mult(hit.raw)
+				T.check_mult(hit.lost or hit.raw)
 			end
 			local blade = hit.cls == "blade"
 			if lethal or hit.cls == "gun" then
 				if not cfg.head_survive or blade or t.buffer <= 0
-					or chance(cfg.head_instant * (hit.wm or Wp.ONE).head) then
+					or chance(Wp.head_kills(hit.wm or Wp.ONE)) then
 					W.collapse(t, 0.3, "headshot")
 				else
 					W.head_survivor(t, bone)
@@ -4266,6 +5143,7 @@ function Reactions.install(ctx)
 		end
 		-- a wound they live through: it gets worse with every one; too many and they give out
 		W.worsen(t, hit)
+		local hard = (hit.wm or Wp.ONE).down * (if hit.crit then 3 else 1) -- the game's critical hits always show
 		if cfg.wound_on and t.wounds >= 2 and (hit.cls == "gun" or hit.cls == "blade")
 			and T.real(t) < T.real_max(t) * cfg.wound_down_at then
 			W.give_out(t, "badly wounded")
@@ -4275,13 +5153,13 @@ function Reactions.install(ctx)
 			call("WEAPON::MAKE_PED_DROP_WEAPON", "h,b,i32,b,b->h", h, false, 0, false, false)
 			S.last_event = "disarmed"
 		end
-		if zone ~= "leg" and chance(cfg.body_drop_chance * (hit.wm or Wp.ONE).down) then
+		if zone ~= "leg" and chance(cfg.body_drop_chance * hard) then
 			W.start_downed(t, "drop", bone, false)
 			return
 		end
 		-- shot again and again: the knees buckle, they fight to stay up
-		if cfg.buckle_on and hit.cls == "gun" and t.wounds >= 2 and zone ~= "arm"
-			and chance(cfg.buckle_chance * (hit.wm or Wp.ONE).down) then
+		if cfg.buckle_on and hit.cls == "gun" and (t.wounds >= 2 or hit.crit) and zone ~= "arm"
+			and chance(cfg.buckle_chance * hard) then
 			W.start_buckle(t, hit)
 			return
 		end
@@ -4298,7 +5176,7 @@ function Reactions.install(ctx)
 			W.start_stun(t, hit)
 			return
 		end
-		W.flinch(t, hit.raw)
+		W.flinch(t, hit.raw, hit.crit)
 	end
 
 	function U.dying_hit(t: { [string]: any }, hit: { [string]: any }, _hp: number)
@@ -4402,7 +5280,7 @@ function Reactions.install(ctx)
 			return
 		end
 		local melee = hit.cls == "fist" or hit.cls == "blunt"
-		if hit.cls == "fist" and ((cfg.fist_ko and not hit.takedown) or t.mount_ko) then
+		if hit.cls == "fist" and ((cfg.fist_ko and not hit.takedown) or hit.soft or t.mount_ko) then
 			-- Finishing animation damage cannot reroll the outcome.
 			if hp - t.buffer <= 5 then
 				W.set_real(t, 0.05)
@@ -4448,7 +5326,7 @@ function Reactions.install(ctx)
 				W.collapse(t, 0.5, "concussed: beaten to death")
 				return
 			end
-			F.ko_points(t, hit, 1.6) -- already concussed: goes out sooner
+			F.ko_points(t, hit, if hit.soft then 2.5 else 1.2) -- already concussed: goes out sooner
 			if (lethal and cfg.ko_on and cfg.fist_ko) or (not lethal and cfg.ko_on and t.ko_frac >= 1) then
 				W.start_ko(t, cause, "concussed: knocked out", t.fatal)
 				return
@@ -4457,7 +5335,7 @@ function Reactions.install(ctx)
 				W.start_dying(t, hit.bone)
 				return
 			end
-			if chance(cfg.daze_fall * 1.5) then
+			if hit.soft or chance(cfg.daze_fall * 0.3) then
 				W.fall(t, rand_range(1000, 1800), cfg.lurch_force * 0.5)
 			end
 			N.voice(t, "hit", 0.6)
@@ -4498,12 +5376,15 @@ function Reactions.install(ctx)
 			return
 		end
 		-- wounds: slower (out of breath too), groaning
+		local sore = (t.sore or 0) > 0
 		local slow = t.slow_w * (if t.gassed then 0.85 else 1.0)
-		if slow < 0.99 then
+		if sore then
+			W.sore_tick(t)
+		elseif slow < 0.99 then
 			N.move_rate(h, slow)
 		end
-		if t.wounds > 0 and cfg.wound_on and S.now >= t.next_groan then
-			t.next_groan = S.now + N.cry_gap(4, 9) / math.min(3, t.wounds)
+		if (t.wounds > 0 or sore) and cfg.wound_on and S.now >= t.next_groan then
+			t.next_groan = S.now + N.cry_gap(4, 9) / math.clamp(t.wounds, 1, 3)
 			N.voice(t, if rand() < 0.7 then "moan" else "hit", 1.5)
 		end
 		T.measure(t)
@@ -4515,7 +5396,7 @@ function Reactions.install(ctx)
 		if U.release_distant(t) then return end
 		-- wounded, bleeding or coming back for more: watched longer
 		local keep = (cfg.bleed_on and (t.bleed_fast + t.bleed_slow) > 0) or t.wounds > 0 or t.round2_t > 0
-			or t.floor_until > S.now
+			or t.floor_until > S.now or sore or (t.drip_until or 0) > S.now
 		if (not keep and S.now - t.seen_t > K.FORGET_AFTER_S) or S.now - t.seen_t > 180 then
 			T.forget(t, true, "idle")
 		end
@@ -4526,6 +5407,7 @@ function Reactions.install(ctx)
 		local up = T.upright(t)
 		if S.now >= t.phase_end then
 			if t.phase == "touch" then
+				t.phase_t = S.now
 				t.phase = if t.look_hand then "look" else "stare"
 				t.phase_end = S.now + rand_range(1.2, 2.2)
 				if t.look_hand then
@@ -4587,17 +5469,20 @@ function Reactions.install(ctx)
 		else
 			t.ground_since = -1
 		end
-		local rag = N.is_ragdoll(h)
-		local up = not rag and not N.getting_up(h)
+		local up, steady = W.footing(t)
 		-- shock: the hand on the wound, then up in front of the face, then a stare
 		if t.style == "shock" and S.now >= t.phase_end then
 			if t.phase == "touch" then
+				t.phase_t = S.now
 				t.phase = if t.look_hand then "look" else "stare"
 				t.phase_end = S.now + rand_range(1.2, 2.0)
 			elseif t.phase == "look" then
 				t.phase = "stare"
 				t.phase_end = t.dying_end
 			end
+		end
+		if up and t.style == "car" and t.phase == "lean" and not still_braced(t, true) then
+			W.begin_style(t, "stagger", t.dying_end)
 		end
 		if up then
 			W.hands(t)
@@ -4612,7 +5497,7 @@ function Reactions.install(ctx)
 		end
 
 		if t.style == "shock" then
-			if t.switch_at > 0 and S.now >= t.switch_at then
+			if up and t.switch_at > 0 and S.now >= t.switch_at then
 				t.switch_at = -1
 				W.stagger_away(t)
 			end
@@ -4621,7 +5506,7 @@ function Reactions.install(ctx)
 				t.need_task = false
 				W.stagger_away(t)
 			end
-			if S.now >= t.next_lurch then
+			if steady and S.now >= t.next_lurch then
 				if rand() < 0.6 then
 					W.lurch(t, cfg.stagger_lurch_force, cfg.lurch_pulse_ms * 0.7)
 				end
@@ -4632,16 +5517,17 @@ function Reactions.install(ctx)
 				t.need_task = false
 				call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", h, 10.0, 10)
 			end
-			if S.now >= t.next_lurch then
+			if steady and S.now >= t.next_lurch then
 				W.lurch(t, cfg.lurch_force, cfg.lurch_pulse_ms * rand_range(0.8, 1.3))
 				t.next_lurch = S.now + cfg.lurch_gap_s * rand_range(0.7, 1.4)
 			end
-		elseif t.style == "car" and t.phase == "approach" then
-			local okp, px, py = N.coords(h)
-			local dist = if okp then math.sqrt((t.car_x - px) ^ 2 + (t.car_y - py) ^ 2) else 99
+		elseif up and t.style == "car" and t.phase == "approach" then
+			local okp, px, py, pz = N.coords(h)
+			if not okp then return end
+			local dist = math.sqrt((t.car_x - px) ^ 2 + (t.car_y - py) ^ 2)
 			local elapsed = S.now - t.phase_t
-			if dist < 0.9 or (elapsed > 1.0 and N.speed(h) < 0.25 and not rag) or elapsed > 4.0 then
-				W.start_lean(t)
+			if dist < 0.68 or (elapsed > 1.0 and N.speed(h) < 0.25) or elapsed > 4.0 then
+				W.start_lean(t, px, py, pz)
 			end
 		elseif t.style == "wall" then
 			W.slump_tick(t, up)
@@ -4690,7 +5576,8 @@ function Reactions.install(ctx)
 			end
 			return
 		end
-		if T.upright(t) then
+		local up, steady = W.footing(t)
+		if up then
 			if t.need_task then
 				t.need_task = false
 				if t.kind == "shot" then
@@ -4700,8 +5587,8 @@ function Reactions.install(ctx)
 				end
 			end
 			W.hands(t)
-			if t.kind == "shot" then
-				W.look(t)
+			if t.kind == "shot" and not t.clasp then
+				W.look(t) -- the game's animation bows the head into the hand; turning it would pull them apart
 			end
 		end
 		-- screaming (a fatal blow), moaning and crying (a survivor)
@@ -4714,7 +5601,7 @@ function Reactions.install(ctx)
 				t.next_sound = S.now + N.cry_gap(1.6, 3.2)
 			end
 		end
-		if cfg.head_stumble and t.kind == "shot" and S.now >= t.next_lurch then
+		if steady and cfg.head_stumble and t.kind == "shot" and S.now >= t.next_lurch then
 			t.next_lurch = S.now + rand_range(1.8, 3.5)
 			if rand() < 0.55 then
 				W.lurch(t, cfg.stagger_lurch_force * 0.6, cfg.lurch_pulse_ms * 0.6)
@@ -4725,11 +5612,11 @@ function Reactions.install(ctx)
 	function U.downed_tick(t: { [string]: any })
 		local h = t.handle
 		local name = K.DOWNED_NAMES[t.kind] or "down"
-		W.keep_down(t)
+		if W.keep_down(t) then return end
 		-- crawling away from you (experimental)
 		if t.crawl and t.fx == "" and S.now >= t.crawl_next and S.now < t.end_t - 1.5 then
 			t.crawl_next = S.now + rand_range(0.9, 1.4)
-			if N.dist(h) < 45 and t.crawl_n < 40 then
+			if N.dist(h) < 45 and t.crawl_n < 40 and N.is_ragdoll(h) then
 				Fx.crawl(t)
 			end
 		end
@@ -4791,7 +5678,7 @@ function Reactions.install(ctx)
 
 	function U.ko_tick(t: { [string]: any })
 		if t.mount_ko and U.release_distant(t) then return end
-		W.keep_down(t)
+		if W.keep_down(t) then return end
 		-- out cold: fall, arms up stiff, seizure, still
 		if S.now >= t.phase_end then
 			if t.phase == "fall" then
@@ -4833,8 +5720,7 @@ function Reactions.install(ctx)
 
 	function U.daze_tick(t: { [string]: any })
 		local h = t.handle
-		local rag = N.is_ragdoll(h)
-		local up = not rag and not N.getting_up(h)
+		local up, steady = W.footing(t)
 		if S.now >= t.end_t then
 			if t.fatal then
 				W.collapse(t, 0.2, "brain injury: collapsed")
@@ -4850,22 +5736,26 @@ function Reactions.install(ctx)
 				t.need_task = false
 				W.daze_task(t)
 			end
-			-- hand to the head for a while, then let go, then again
-			if S.now >= t.phase_end then
+			-- hand to the head for a while, then let go, then again (shot there: it stays)
+			if t.head_kill then
+				t.phase = "hold"
+				N.move_limit(h, 1.0)
+			elseif S.now >= t.phase_end then
 				t.phase = if t.phase == "hold" then "" else "hold"
-				t.phase_end = S.now + (if t.phase == "hold" then rand_range(2.0, 4.0) else rand_range(2.5, 5.0))
+				t.phase_end = S.now + (if t.phase ~= "hold" then rand_range(2.5, 5.0)
+					elseif cfg.hand_on_wound and W.can_clasp(t) then rand_range(5.0, 10.0) else rand_range(2.0, 4.0))
 			end
-			if t.phase == "hold" and N.speed(h) < 1.2 then
+			if t.phase == "hold" and N.speed(h) < (if t.clasp then 2.5 else 1.2) then
 				W.hands(t) -- staggering or running: the arm drops
 			end
 			-- falls: the legs give way
-			if S.now >= t.next_fall then
+			if steady and S.now >= t.next_fall then
 				t.next_fall = S.now + rand_range(3.0, 7.0)
 				if chance(cfg.daze_fall) then
 					W.fall(t, rand_range(900, 1700), cfg.lurch_force * 0.4)
 					N.voice(t, "hit", 0.5)
 				end
-			elseif S.now >= t.next_lurch then
+			elseif steady and S.now >= t.next_lurch then
 				t.next_lurch = S.now + rand_range(2.0, 4.5)
 				if rand() < 0.4 then
 					W.lurch(t, cfg.stagger_lurch_force * 0.5, cfg.lurch_pulse_ms * 0.5)
@@ -4877,14 +5767,13 @@ function Reactions.install(ctx)
 			local s = pick({ { "moan", 1.0 }, { "scream", 0.6 }, { "plead", 0.5 } }, "moan")
 			N.voice(t, s, 1.0)
 		end
-		F.drip_check(t, up)
 	end
 
 	-- revived: lying there a moment, then back on their feet, then the standing reaction
 	function U.rise_tick(t: { [string]: any })
 		local h = t.handle
 		if t.phase == "lie" then
-			W.keep_down(t)
+			if W.keep_down(t) then return end
 			if S.now >= t.phase_end then
 				t.phase = "up"
 				t.phase_end = S.now + 3.0
@@ -4900,7 +5789,7 @@ function Reactions.install(ctx)
 				W.start_dying(t, t.wound_tag)
 			elseif after == "stumble" then
 				W.start_daze(t, "head")
-				t.fatal = chance(cfg.head_fatal_chance)
+				t.fatal = W.head_fatal(t)
 				t.live = not t.fatal
 			else
 				W.start_head(t, t.wound_tag, "shot")
@@ -4908,7 +5797,7 @@ function Reactions.install(ctx)
 			S.last_event = "back on their feet (" .. after .. ")"
 			return
 		end
-		if t.phase == "up" and S.now >= t.phase_end then
+		if t.phase == "up" and S.now >= t.phase_end and not N.getting_up(h) then
 			-- still lying there: one short limp moment, the game stands them up after it
 			t.phase = "push"
 			call("PED::_UNBLOCK_PED_GETUP", "h->", h)
@@ -4937,11 +5826,13 @@ function Reactions.install(ctx)
 			end
 			return
 		end
-		if t.need_task and T.upright(t) then
+		local up, steady = W.footing(t)
+		if t.need_task and up then
 			t.need_task = false
 			W.buckle_walk(t)
 		end
-		if S.now >= t.next_lurch then
+		if up then W.balance(t) end
+		if steady and S.now >= t.next_lurch then
 			t.next_lurch = S.now + rand_range(0.8, 1.4)
 			if rand() < 0.5 then
 				W.lurch(t, cfg.stagger_lurch_force * 0.5, cfg.lurch_pulse_ms * 0.5)
@@ -4997,6 +5888,13 @@ function Reactions.install(ctx)
 			end
 		end
 		if t.mount and hp >= t.last_hp and F.mount_wait(t, hp) then return end
+		local opened, sure = false, false
+		if cfg.kill_anyone then
+			opened, sure = Rl.dud(t, hp)
+			if opened then
+				hp = Rl.open(t, hp, sure)
+			end
+		end
 		if S.now >= t.prot_t then
 			if cfg.kill_anyone then
 				Rl.unprotect(t, hp, false)
@@ -5012,16 +5910,25 @@ function Reactions.install(ctx)
 				drop = 0
 			end
 		end
-		if st ~= "car" and drop > (if st == "watch" or t.mount then 0 elseif st == "downed" or st == "ko" then 2 else 1) and S.now >= t.grace_until then
+		local ready = S.now >= t.grace_until
+		if not ready and st == "watch" and drop > 2 and S.weapon_cls == "gun" and S.now - S.shot_t < 0.3 then
+			-- back on their feet for under a second and shot again: the game has to say it was you
+			local okr, by = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h, S.player, true, true)
+			ready = okr and by == true
+		end
+		if st ~= "car" and drop > (if st == "watch" or t.mount then 0 elseif st == "downed" or st == "ko" then 2 else 1) and ready then
 			local hit = H.read(t, drop)
 			-- people on the ground or out cold: bleeding moves health a little, only real hits count
-			local counts = true
-			if st == "downed" or st == "ko" then
+			local counts = not hit.void
+			if counts and (st == "downed" or st == "ko") then
 				counts = drop > 2 and (hit.by_player or hit.melee or hit.cls == "car" or drop >= 20)
 			end
 			if counts then
 				if hit.by_player then
 					t.by_player = true
+					if not opened then
+						Rl.felt(t)
+					end
 					if hit.zone == "head" and hit.cls == "gun" then
 						t.head_kill = true -- if they die of it, a head kill
 					end
@@ -5037,6 +5944,9 @@ function Reactions.install(ctx)
 					t.sn_cap = S.now + 2.5
 				end
 				local f = U.HIT[st]
+				if hit.cls == "fist" and (st == "watch" or st == "rocked" or st == "daze") and F.clinched(t) then
+					f = F.clinch_hit
+				end
 				if f ~= nil then
 					f(t, hit, hp)
 				end
@@ -5050,8 +5960,31 @@ function Reactions.install(ctx)
 					return
 				end
 			else
+				if hit.void and drop > 2 then
+					hp += drop -- one blow the game took in two parts: only the first counts
+					N.set_health(h, hp)
+				end
 				t.last_hp = hp
 			end
+		elseif st ~= "car" and drop > 2 and S.weapon_cls == "gun" and S.now - S.shot_t < 0.6 then
+			-- They only just went down and are shot again: too soon for another reaction, but the wound
+			-- counts. The fall's own damage doesn't: the game has to say it was you.
+			local hit = H.read(t, drop)
+			if hit.player_contact and hit.cls == "gun" then
+				t.by_player = true
+				if not opened then
+					Rl.felt(t)
+				end
+				hp = H.scale(t, hit, hp)
+				B.on_hit(t, hit)
+				if st ~= "ko" then
+					N.voice(t, "scream", 0.5)
+				end
+				if cfg.log_hits then
+					U.log_hit(t, hit, hp)
+				end
+			end
+			t.last_hp = hp
 		else
 			t.last_hp = hp
 		end
@@ -5061,9 +5994,21 @@ function Reactions.install(ctx)
 			W.collapse(t, 0.1, "heart shot", nil, nil, t.state == "ko")
 			return
 		end
+		if t.unko_until ~= nil then
+			F.unko_tick(t)
+		end
+		if t.drip_until ~= nil then
+			B.drip_tick(t)
+		end
+		if t.let_go and t.state == "watch" then
+			t.let_go = false
+		end
 		local tick = U.TICK[t.state]
 		if tick ~= nil then
 			tick(t)
+		end
+		if t.clasp and S.tracked[h] == t then
+			W.clasp_check(t)
 		end
 		if S.tracked[h] == t then
 			B.bleed(t, t.dtw or S.dtw)

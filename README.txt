@@ -1,4 +1,4 @@
-Agii's Euphoria v7.5.4 for GTA VI
+Agii's Euphoria v7.5.6 for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
@@ -6,8 +6,8 @@ https://github.com/Agnaren/agiis-euphoria
 
 INSTALL OR UPDATE
 
-Use VISE 0.9.0 for Windows x64, including the scripts/lib folder that comes
-with it. Fight Club VI is optional.
+Use VISE 0.9.0 or newer for Windows x64, including the scripts/lib folder that
+comes with it. Fight Club VI is optional.
 
 1. Close the game. If updating, back up your existing Agii files and
    scripts/.data/agiis_euphoria.json outside the game folder.
@@ -23,7 +23,8 @@ with it. Fight Club VI is optional.
 3. Start the game and press F1 or R1 + L1 + Up.
 
 The two libraries are required even if you do not use Fight Club.
-AgiisCompatibility.asi detects Fight Club. The mod itself runs in Luau.
+AgiisCompatibility.asi detects Fight Club and keeps your saves as files.
+The mod itself runs in Luau.
 Leave the VISE file size limit alone.
 
 CONTROLS
@@ -36,7 +37,50 @@ Ctrl+Shift+R switches the mod on or off.
 Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
 Pressing B or closing the menu cancels any pending shortcut.
 
-NEW IN 7.5.4
+NEW IN 7.5.6
+
+- People you shoot stay down. They no longer fall over and jump straight up
+  again. Those who do get up walk off slow and wobbly, with a hand on the
+  wound or on their head. Shots > Stay hurt sets for how long.
+- Fist fights last. The game's own one-punch knockout only puts people down
+  for a moment now. They get up, hit back and don't run away. Holding
+  someone and hitting them from on top work again.
+- A beaten face keeps dripping when you stop hitting, about every 2 seconds.
+  Someone who walks off leaves a trail. See Drips from, Drip every and Drips
+  for on the Blood tab.
+- Bodies lie still. No more spinning or sliding off after they die.
+- The mod rests during story missions and cutscenes, so they can't get stuck
+  on it. Main > In missions changes that.
+- Your settings and saves are files too, in mods/AgiisEuphoria. See SETTINGS
+  AND SAVES below. This replaces the Share-Settings tool.
+- Presets change the damage of each gun now. Load yours once more to get the
+  new values.
+
+TRY IT
+
+In free roam, aim at someone, open F1 > Main, pick a reaction under Test and
+select Run test.
+
+- Head shot and Concussion. The hand goes up to the head and stays there.
+- Frozen. The hand rises from the wound and goes back, and the eyes follow.
+- Buckle. One hand on the wound, the other arm swings out for balance.
+- Arms up. One arm starts a little before the other, then both relax.
+- Cover face. Both hands guard the face (Ground fight has to be on).
+- Brace. Try it near a wall or a parked car.
+
+If a shot still does nothing, turn on Main > Log hits, try again and send
+vise.log with your report.
+
+ALSO INCLUDED FROM 7.5.5
+
+- The person you aim at is always watched, also in a packed street, so your
+  first shot counts. So do quick shots into someone who just went down.
+- People hold a head wound with the game's own animation.
+- Kill anyone works on people in god mode. Your first hit takes their
+  protection off and counts. Turn it off and they get it back.
+- Hands, knocked-out arms and seizures move more smoothly.
+
+ALSO INCLUDED FROM 7.5.4
 
 - B cancels a pending reaction test. Closing the menu discards any test
   shortcut pressed while the menu was open. A still selects Run test.
@@ -73,20 +117,28 @@ In Save, use Save as... to name a setup before trying a preset. The menu
 keeps up to 12 saves. Choose Standard (defaults), Realistic, Cinematic or
 Brutal for a full setup. Save now checks that VISE kept your changes.
 
-To share a named setup, close the game, put Share-Settings(OPTIONAL).bat in
-the game folder and run it. It can export a .ragdoll file or import one as
-a named save. The mod works without this tool.
+Every named save is also a file, in mods/AgiisEuphoria/Saves in the game
+folder. To share one, send that file. To use one you got, put it in the same
+folder and choose Save > Look for new files, or start the game again. It
+shows up under Your saves. Your own settings stay as they are until you load
+it. Old .ragdoll files work too.
+mods/AgiisEuphoria/settings.json is always a copy of your settings as they
+are now. If the file in scripts/.data is ever lost, the mod reads these again.
 
 CONFLICTS
 
 - In GoreVI, turn off duplicate blood pools and slow motion in one mod.
 - With BrutalFistfightsVI, turn off Better fist fights in Agii.
 - Avoid other damage and ragdoll mods, trainer one-hit kills, NPC godmode
-  and damage multipliers. Leave Kill anyone off during missions.
+  and damage multipliers.
 
 TROUBLESHOOTING
 
-If F1 does nothing, check vise.log for "Agii's Euphoria v7.5.4" and
+If the mod seems off, look at the Euphoria row in F1 > Main. It says Paused
+during missions and cutscenes. If it says that while you just walk around, set
+Main > In missions to Stay on and let us know.
+
+If F1 does nothing, check vise.log for "Agii's Euphoria v7.5.6" and
 "agiis_euphoria". If a library is missing or mismatched, copy all four
 files again from the same ZIP. Check Main > Menu key if you rebound F1.
 If the menu flickers, try tick_hz = 240 in vise.ini.
@@ -97,11 +149,14 @@ mods/FightClub/venues.txt. Agii uses the three standard venues as a fallback.
 
 To remove or roll back, close the game. Remove only the four Agii files
 listed above or restore your backups. Keep VISE and your other mods.
-Keep the settings file if you want to use those saves again.
+Keep the settings file if you want to use those saves again. The folder
+mods/AgiisEuphoria holds only copies of your settings and saves.
 
 CREDITS
 
 Made by Agnar, with some help from Claude.
+Thanks to Ddsuave, joykrissa and ViceLord for reporting what 7.5.6 fixes.
+Thanks to KaptenJ4F for reporting the missed shots and the raised arm.
 Thanks to Dual_Elites for reporting the Xbox B button issue.
 Thanks to ShattForte for the four commits in pull request #2.
 The detector uses the VISE SDK. See VISE-SDK-LICENSE.txt.

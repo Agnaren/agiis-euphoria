@@ -8,17 +8,20 @@ People react to bullets, punches and cars like people: they stagger, grab their 
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. Fist
 fights last long and end in knockouts and concussions.
 
-## New in 7.5.4
+## New in 7.5.6
 
-Pressing **B** to back out of the menu now cancels any pending reaction test.
-Agii also makes fewer repeated checks in crowds and leaves bystanders alone
-when it stops tracking them.
+- **They stay down, and they stay hurt:** nobody falls over and jumps straight back up any more.
+  People who do get up walk off slow and wobbly, with a hand on the wound or on their head.
+- **Long fist fights:** the game's own one-punch knockout no longer ends them. People get back up,
+  hit back and don't run away. Holding someone and hitting them from on top work again.
+- **Blood trail:** a beaten face keeps dripping when you stop hitting, so someone who walks off
+  leaves a trail.
+- **Bodies lie still:** no more spinning or sliding off after they die.
+- **Missions and cutscenes:** Agii rests while they run, so they play the way they were made.
+- **Your saves are files:** send one to a friend, or put theirs in the folder.
 
-- To run a reaction on purpose, choose **F1 > Main > Run test** with **A** or
-  **Enter**, or hold **Ctrl + Shift** before tapping **T** during gameplay.
-- If someone still drops when you press **B**, turn on **Main > Log hits** and
-  try again. In `vise.log`, **Reaction test started via** tells you what
-  triggered a test. **Controller B / Back** records a detected back input.
+Want to see it right away? Open **F1 > Main > Test**, pick **Head shot**, **Concussion**,
+**Cover face** or **Brace**, aim at someone and choose **Run test**.
 
 ## Fight Club Compatibility
 
@@ -53,23 +56,24 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 - **Falls:** a fall from a height hurts by how high it was: a broken leg that gives way, a broken
   arm held to the body, lying there crying until they pass out, or out cold at once. Nobody dies on
   impact, but some wake up screaming and die slowly. Falls into water are safe.
-- **No limits (off by default)** temporarily removes damage flags Euphoria can read and restore.
-  Invincibility and group restrictions can still protect some people. Leave Kill anyone off
-  during missions because a character needed for a mission could die.
+- **Still hurt when they get up:** slow, limping, swaying, a hand on the wound, for as long as you set.
+- **No limits (off by default):** Kill anyone lets you hurt and kill people the game protects, god
+  mode too. Turn it off and they get their protection back. Leave it off during missions, because
+  a character the mission needs could die.
 - **In-game menu (F1, or R1 + L1 + Up on a controller):** every setting explained in plain words,
   named saves, ready-made setups (Realistic, Cinematic, Brutal), the same settings in a window in
-  VISE's own overlay, and an optional tool to swap settings with friends.
+  VISE's own overlay, and every save as a file you can send to a friend.
 
 ## Requirements
 
-Use **VISE 0.9.0** for Windows x64 with its `scripts/lib` folder. The detector
+Use **VISE 0.9.0 or newer** for Windows x64 with its `scripts/lib` folder. The helper
 uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 ## Install
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.5.4.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.5.6.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
@@ -79,8 +83,17 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 3. Start the game and press **F1** (or R1 + L1 + Up on a controller).
 
 The GitHub source archives are for developers. The release ZIP includes
-the compiled detector and the install folders. See [README.txt](README.txt)
+the compiled helper and the install folders. See [README.txt](README.txt)
 for controls, updating and removal.
+
+## Missions and cutscenes
+
+While a story mission or a cutscene runs, Agii rests. It gives people hidden health and long
+reactions, and a mission that waits for someone to fall can get stuck on that. The **Euphoria**
+row in **F1 > Main** says when it is paused, and it comes back by itself.
+
+**Main > In missions** has three choices: **Pause the mod** (standard), **Spare story people**
+(only the people the mission brought are left alone) and **Stay on**. In cutscenes it always rests.
 
 ## Fight Club VI
 
@@ -162,7 +175,7 @@ New NPCs can be tracked immediately.
 
 If an NPC's maximum health changes unexpectedly, or their hidden health
 suddenly drops back to ordinary levels, Euphoria stops processing the change
-as damage and leaves that NPC alone until they despawn or the script reloads.
+as damage, leaves that NPC alone and tries them again after a few seconds.
 This is a precaution. A health value alone cannot identify who changed it.
 
 ## Settings and presets
@@ -173,9 +186,10 @@ new value. Holding a button updates a single line. On busy pages Agii briefly
 shortens help text to keep controller hints visible. The confirmation shows
 the active change. Use **Save now** to verify a disk write.
 
-Standard now applies **46%** of body shot damage and **38%** of limb damage.
-Brutal keeps its **40%** and **35%** values. Existing saves retain their values.
-Use **Shots > Standard shot damage** to change just these two sliders. Choose
+Standard applies **46%** of body shot damage and **38%** of limb damage, for every
+gun. The presets keep those two sliders there and change the damage of each gun
+on the **Guns** tab. Existing saves keep their values. **Shots > Standard shot
+damage** sets the two sliders and every gun's body damage back to standard. Choose
 **Save > Standard (defaults)** to reset the whole gameplay setup.
 
 In free roam, keep **Better fist fights**, **Ground fight**, **Knockouts**
@@ -189,6 +203,19 @@ even after you walk away. **Fights > Mounted fatal chance** starts at 10%
 and applies once per completed sequence. Use 0% for knockouts only. The
 setting leaves ordinary fist fights and Fight Club bouts alone. You can
 check the hit count and outcome in `vise.log`.
+
+### Your settings as files
+
+Agii keeps a copy of your settings in the game folder, as text files you can open:
+
+- `mods/AgiisEuphoria/settings.json`: your settings as they are now.
+- `mods/AgiisEuphoria/Saves`: one file for each named save.
+
+To share a save, send its file. To use one you got, put it in the `Saves` folder and
+choose **Save > Look for new files**, or start the game again. It shows up under **Your
+saves**, and your own settings stay as they are until you load it. A save you delete in
+the menu goes to `Saves/Deleted`. Files from the old Share-Settings tool (`.ragdoll`)
+work too. If the game's own settings file is ever lost, Agii reads these files again.
 
 **Save now** confirms that VISE can read back the current settings and their version.
 If a write fails, Euphoria tries to restore the previous values and retries the active
@@ -213,7 +240,9 @@ re-enabling, live damage, repeated scans and failed writes. Compatibility tests
 replay a Fight Club knockout, check which game calls are allowed, exercise zone
 entry and exit, and check independent requests from different mods.
 Combat tests exercise the damage sliders, mounted poses, interruptions,
-15- and 40-hit finishes, dismounts and health handoffs.
+15- and 40-hit finishes, dismounts and health handoffs. Reaction tests play out
+whole fights, headshots, blood trails and fresh bodies on a simulated person.
+File tests write, share, rename, damage and delete settings files.
 Notification tests use the installed VISE kit's recorder to check color,
 placement, menu density and controller hints. They also simulate loading
 screens, character changes, disabled mods and repeated detector broadcasts.
@@ -255,16 +284,17 @@ builds the game's font for its menus. That happens once.
   It checks for Fight Club, reads the venue text file (up to 64 KiB), and sends
   detection data over VISE's local event bus. It never loads the Fight Club DLL,
   writes to its files, calls game natives or connects to a network.
+- The helper also [reads and writes your settings files](source/native/settings_files.hpp),
+  only in `mods/AgiisEuphoria`. From a file someone sends you it takes nothing but
+  numbers and on/off values. Agii then checks each one against the limits in the menu.
 - The Luau scripts use VISE for game natives, input, menu drawing, notifications,
   script events, logging and settings storage.
-- The optional [settings sharing tool](source/Share-Settings.bat) is included as
-  `Share-Settings(OPTIONAL).bat`. It uses PowerShell to exchange named saves
-  through `.ragdoll` files. Close the game before running it. It backs up the
-  settings file before importing a save.
 
 ## Credits
 
 - **Agnar**: the idea, the design, and hours of testing in game.
+- **Ddsuave**, **joykrissa** and **ViceLord** reported the problems fixed in 7.5.6.
+- **KaptenJ4F** reported the missed shots and the raised arm.
 - **Dual_Elites** reported the Xbox B button issue.
 - **ShattForte** contributed health, physics, saves, menu and cleanup fixes in [PR #2](https://github.com/Agnaren/agiis-euphoria/pull/2).
 

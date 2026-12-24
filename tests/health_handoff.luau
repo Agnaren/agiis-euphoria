@@ -97,11 +97,41 @@ do
     p.distance=150
     runTicks(50)
     check("Distance does not expire a confirmed conflict", p.writes==0 and a.T.holds[h].external)
+    replies["PED::GET_MELEE_TARGET_FOR_PED"], replies["PED::GET_CLOSEST_PED"] = no, no
+    runTicks(40)
+    check("Settled health ends the hold after a few seconds", not a.T.holds[h] and a.T.tries[h]==1 and p.writes==0)
+    a.T.hold(h, true)
+    p.hp, p.mx = 250, 250
+    for i=1,140 do
+        p.hp = 100 + i%50
+        callbacks.tick(0.1)
+    end
+    check("A changed health waits longer the next time", a.T.holds[h] and p.writes==0)
+    for i=1,100 do
+        p.hp = 100 + i%50 + (i%7)
+        a.S.real += 5
+        a.T.sweep_holds()
+    end
+    check("Health another mod keeps changing is never taken over", a.T.holds[h] and p.writes==0)
+    p.hp, p.mx = 5000, 5000
+    for i=1,20 do
+        a.S.real += 5
+        a.T.sweep_holds()
+    end
+    check("Nor is a boss with thousands of health", a.T.holds[h] and p.writes==0)
+    p.hp, p.mx = 250, 250
+    a.T.tries[h] = 4
+    for i=1,100 do
+        a.S.real += 5
+        a.T.sweep_holds()
+    end
+    check("Four tries at most", a.T.holds[h] and p.writes==0)
     p.exists=false
     a.S.real+=3
     a.T.sweep_holds()
     check("A confirmed despawn frees the handle", not a.T.holds[h])
     p.exists,p.hp,p.mx = true,200,200
+    a.S.reject[h] = nil
     a.T.track(h)
     local nextPed=a.S.tracked[h]
     local writes=p.writes
@@ -124,6 +154,14 @@ do
     p.mx=350
     a.U.ped(t)
     check("Maximum-only change hands off an unbuffered NPC", noReaction(a) and p.mx==350 and p.hp==200 and p.writes==0)
+    a,p,t = start()
+    p.hp,p.mx=100150,250
+    a.U.ped(t)
+    check("A new maximum alone doesn't leave our hidden health on them", noReaction(a) and p.hp==150 and p.mx==250)
+    a,p,t = start()
+    p.hp,p.mx=100200,150
+    a.U.ped(t)
+    check("Nor more health than the new maximum", noReaction(a) and p.hp==150 and p.mx==150)
     a,p,t=start({tough_on=true,tough_chance=1,tough_min=1.5,tough_max=1.5})
     assert(p.mx==100300 and p.hp==100300)
     p.hp,p.mx=120,240
@@ -227,7 +265,7 @@ do
     p.distance=75
     replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
     runTicks(30)
-    check("A replacement maximum while off prevents later reacquisition",a.T.holds[h].external and p.writes==0)
+    check("A replacement maximum while off prevents a quick reacquisition",a.T.holds[h].external and p.writes==0)
     a,p,t=start()
     toggle()
     p.distance=75
