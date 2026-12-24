@@ -1,4 +1,4 @@
-Agii's Euphoria v7.5.6 for GTA VI
+Agii's Euphoria v7.5.7 for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
@@ -37,24 +37,18 @@ Ctrl+Shift+R switches the mod on or off.
 Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
 Pressing B or closing the menu cancels any pending shortcut.
 
-NEW IN 7.5.6
+NEW IN 7.5.7
 
-- People you shoot stay down. They no longer fall over and jump straight up
-  again. Those who do get up walk off slow and wobbly, with a hand on the
-  wound or on their head. Shots > Stay hurt sets for how long.
-- Fist fights last. The game's own one-punch knockout only puts people down
-  for a moment now. They get up, hit back and don't run away. Holding
-  someone and hitting them from on top work again.
-- A beaten face keeps dripping when you stop hitting, about every 2 seconds.
-  Someone who walks off leaves a trail. See Drips from, Drip every and Drips
-  for on the Blood tab.
-- Bodies lie still. No more spinning or sliding off after they die.
-- The mod rests during story missions and cutscenes, so they can't get stuck
-  on it. Main > In missions changes that.
-- Your settings and saves are files too, in mods/AgiisEuphoria. See SETTINGS
-  AND SAVES below. This replaces the Share-Settings tool.
-- Presets change the damage of each gun now. Load yours once more to get the
-  new values.
+- Headshots kill again. A mistake in 7.5.6 left some people alive after any
+  number of them. Some still live through the first, few through the second,
+  and the third always kills. Shots > Headshots to kill changes that.
+- The last punch of a fist fight is the game's own knockout, with its yellow
+  hit marker. Choking someone out works again, also in the middle of a fight.
+- Fights are shorter on Standard: 12 to 20 punches to the head. Realistic
+  takes 8 to 14, Cinematic 16 to 26, and Brutal keeps its 22 to 34. Numbers
+  you picked yourself and your named saves stay. See Fights > Punches min.
+- Better fist fights: Off is really off. Punches, holds and knockouts work as
+  they do without the mod, and the mod only adds the blood.
 
 TRY IT
 
@@ -70,6 +64,24 @@ select Run test.
 
 If a shot still does nothing, turn on Main > Log hits, try again and send
 vise.log with your report.
+
+ALSO INCLUDED FROM 7.5.6
+
+- People you shoot stay down. Those who do get up walk off slow and wobbly,
+  with a hand on the wound or on their head. Shots > Stay hurt sets for how
+  long.
+- One punch no longer ends a fist fight. People get up, hit back and don't
+  run away. Hitting someone from on top works again.
+- A beaten face keeps dripping when you stop hitting, about every 2 seconds.
+  Someone who walks off leaves a trail. See Drips from, Drip every and Drips
+  for on the Blood tab.
+- Bodies lie still. No more spinning or sliding off after they die.
+- The mod rests during story missions and cutscenes, so they can't get stuck
+  on it. Main > In missions changes that.
+- Your settings and saves are files too, in mods/AgiisEuphoria. See SETTINGS
+  AND SAVES below. This replaces the Share-Settings tool.
+- Presets change the damage of each gun. If you come from 7.5.5 or older, load
+  yours once more to get the new values.
 
 ALSO INCLUDED FROM 7.5.5
 
@@ -101,9 +113,9 @@ ALSO INCLUDED FROM 7.5.3
   the new value when you change a setting.
 - In free roam, keep Better fist fights, Ground fight, Knockouts and Fist
   knockouts on. When the game puts you on top of your opponent, keep
-  pressing R2. Each sequence takes 15 to 40 connected punches. Walking off
-  early or taking a 2.5-second break ends the sequence. The game controls
-  when the animation ends.
+  pressing R2. Each sequence takes 8 to 24 connected punches on Standard and
+  15 to 40 on Brutal. Walking off early or taking a 2.5-second break ends the
+  sequence. The game controls when the animation ends.
 - A completed finish keeps the opponent down while Agii tracks them.
   Fights > Mounted fatal chance starts at 10% and applies once at the end.
   Set it to 0% if you only want knockouts.
@@ -138,7 +150,7 @@ If the mod seems off, look at the Euphoria row in F1 > Main. It says Paused
 during missions and cutscenes. If it says that while you just walk around, set
 Main > In missions to Stay on and let us know.
 
-If F1 does nothing, check vise.log for "Agii's Euphoria v7.5.6" and
+If F1 does nothing, check vise.log for "Agii's Euphoria v7.5.7" and
 "agiis_euphoria". If a library is missing or mismatched, copy all four
 files again from the same ZIP. Check Main > Menu key if you rebound F1.
 If the menu flickers, try tick_hz = 240 in vise.ini.

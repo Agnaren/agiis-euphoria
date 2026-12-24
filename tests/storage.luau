@@ -50,9 +50,10 @@ check("Manual save confirms both false values", saveNow(a) == "Settings saved" a
 a = fresh(data)
 check("Saved false values survive a reload", not a.cfg.blood_on and not a.cfg.enabled and not a.store.blocked)
 -- Files from before 7.5.5 don't say how many settings they hold.
-local NEW={"mount_fatal","hurt_s","drip_every","drip_for","missions"} -- settings added after v7.5.2
+local NEW={"mount_fatal","hurt_s","drip_every","drip_for","missions","head_max"} -- settings added after v7.5.2
 local priorConfig=string.gsub(data.cfg,";_r=%d+;_n=%d+$","")
 for _,k in NEW do priorConfig=string.gsub(priorConfig,k.."=[^;]+;","") end
+priorConfig="head_mult=0.05;head_mult_on=true;"..priorConfig -- and two that are gone again
 a=fresh({cfg_version=10,cfg=priorConfig})
 callbacks.tick(0.1)
 check("A pre-finisher v10 config keeps its switches and file",not a.store.blocked and not a.cfg.enabled

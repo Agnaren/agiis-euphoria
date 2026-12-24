@@ -8,12 +8,23 @@ People react to bullets, punches and cars like people: they stagger, grab their 
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. Fist
 fights last long and end in knockouts and concussions.
 
+## New in 7.5.7
+
+- **Headshots kill again:** 7.5.6 left some people alive after any number of them. Some still live
+  through the first, few through the second, and the third always kills. **Shots > Headshots to
+  kill** changes that.
+- **Real knockouts:** the last punch is the game's own knockout, with its yellow hit marker. Choking
+  someone out works again, also in the middle of a fight.
+- **Shorter fights on Standard:** a knockout takes 12 to 20 punches to the head. Brutal keeps the
+  long fights, 22 to 34.
+- **Better fist fights: Off** is the game's own fight now. Agii only adds the blood.
+
 ## New in 7.5.6
 
 - **They stay down, and they stay hurt:** nobody falls over and jumps straight back up any more.
   People who do get up walk off slow and wobbly, with a hand on the wound or on their head.
-- **Long fist fights:** the game's own one-punch knockout no longer ends them. People get back up,
-  hit back and don't run away. Holding someone and hitting them from on top work again.
+- **Long fist fights:** one punch no longer ends them. People get back up, hit back and don't run
+  away. Hitting someone from on top works again.
 - **Blood trail:** a beaten face keeps dripping when you stop hitting, so someone who walks off
   leaves a trail.
 - **Bodies lie still:** no more spinning or sliding off after they die.
@@ -27,8 +38,8 @@ Want to see it right away? Open **F1 > Main > Test**, pick **Head shot**, **Conc
 
 Fight Club VI compatibility is automatic. Agii leaves the health bar and
 knockouts to Fight Club and keeps the visual blood effects. Outside the ring,
-mounted finishes take 15 to 40 punches and Standard lets people take a few
-more shots. The menu shows a confirmation when you change a setting.
+Standard lets people take a few more shots. The menu shows a confirmation
+when you change a setting.
 
 [Download the mod](https://github.com/Agnaren/agiis-euphoria/releases/latest)
 or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
@@ -36,8 +47,8 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 ## What it does
 
 - **Shots:** head, neck, heart, chest, belly, spine, arms and legs all play out differently. Many
-  live through a headshot: dazed, stumbling, seizing or crawling. Every wound makes it worse: a limp,
-  a worse aim, groaning, until they go down or pass out.
+  live through a first headshot: dazed, stumbling, seizing or crawling. Every wound makes it worse:
+  a limp, a worse aim, groaning, until they go down or pass out.
 - **Guns:** pistols, SMGs, rifles, shotguns and snipers each have their own deadliness, damage,
   knockdown and bleeding.
 - **Snipers:** a headshot drops them dead where they stand, and no sniper hit throws anyone. A body
@@ -47,8 +58,8 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
   wander off crying for help, or freeze with a hand on the wound.
 - **Fist fights:** long fights, fighter types, stamina, jelly legs, sucker punches, grabbing a car or
   a wall, giving up, round two, a beaten face that drips.
-- **Knockouts:** out cold, the arms rise slowly and lock stiff, then a seizure, then still. Many wake
-  up later and walk around hurt.
+- **Knockouts:** the game's own, with its yellow hit marker, and Agii plays them out: the arms rise
+  slowly and lock stiff, then a seizure, then still. Many wake up later and walk around hurt.
 - **Head reflex:** a head hit makes the hands snap to the head, even on the dying and the just-killed.
 - **Blood:** wounds bleed, drip as people move, and people bleed out. Blood on the ground is kept
   light so the game runs well on any PC (turn it up in the Blood tab).
@@ -73,7 +84,7 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.5.6.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.5.7.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
@@ -194,9 +205,10 @@ damage** sets the two sliders and every gun's body damage back to standard. Choo
 
 In free roam, keep **Better fist fights**, **Ground fight**, **Knockouts**
 and **Fist knockouts** on in Fights. When the game puts you on top of your
-opponent, keep using the attack button (R2). Each sequence needs 15 to 40
-connected punches. Stepping away early or pausing for 2.5 seconds ends
-the sequence. The game controls the animation.
+opponent, keep using the attack button (R2). Each sequence needs 8 to 24
+connected punches on Standard and 15 to 40 on Brutal. It follows **Punches
+min** and **Punches max**. Stepping away early or pausing for 2.5 seconds
+ends the sequence. The game controls the animation.
 
 Once you land the last hit, the opponent stays down while Agii tracks them,
 even after you walk away. **Fights > Mounted fatal chance** starts at 10%
@@ -241,7 +253,8 @@ replay a Fight Club knockout, check which game calls are allowed, exercise zone
 entry and exit, and check independent requests from different mods.
 Combat tests exercise the damage sliders, mounted poses, interruptions,
 15- and 40-hit finishes, dismounts and health handoffs. Reaction tests play out
-whole fights, headshots, blood trails and fresh bodies on a simulated person.
+whole fights, knockouts, holds, headshots in every state, blood trails and fresh
+bodies on a simulated person.
 File tests write, share, rename, damage and delete settings files.
 Notification tests use the installed VISE kit's recorder to check color,
 placement, menu density and controller hints. They also simulate loading

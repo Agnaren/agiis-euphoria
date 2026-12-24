@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Loaded by scripts/agiis_euphoria.luau, never as a standalone script.
-local Reactions = { version = "7.5.6" }
+local Reactions = { version = "7.5.7" }
 
 -- No per-game state at module scope. A reload binds fresh state and helpers.
 function Reactions.install(ctx)
@@ -73,6 +73,129 @@ function Reactions.install(ctx)
 			T.flag_off(t, name)
 		end
 		F.calm(t)
+	end
+
+	-------------------------------------------------------------------------------------------------
+	-- The game's own knockout (v7.5.7). To the game someone is out cold when a punch takes them to a third of
+	-- their maximum health: that's its yellow marker. With the hidden health on top no punch ever got there.
+	-- So for the last punch the hidden part shrinks to where that line is. What they really have left, the
+	-- number the mod goes by, stays the same.
+	-------------------------------------------------------------------------------------------------
+	T.line_ok = nil :: boolean? -- has the game made a knockout of a last punch?
+	T.line_miss = 0
+
+	function T.lower(t: { [string]: any }): boolean
+		local h = t.handle
+		if t.low or T.line_ok == false or t.buffer < 1000 then
+			return t.low == true
+		end
+		local hp = N.health(h)
+		if hp ~= t.last_hp or not T.check_health(t, hp) then
+			return false
+		end
+		local to = math.floor(t.owned_max / 3) + 4
+		if to >= hp or t.buffer - (hp - to) < 20 then
+			return false
+		end
+		N.set_health(h, to)
+		t.last_hp = N.health(h) or hp
+		t.buffer -= hp - t.last_hp
+		t.low = t.last_hp == to or nil
+		return t.low == true
+	end
+
+	-- the game took them there itself, with one blow, and it stands
+	function T.sunk(t: { [string]: any }, lost: number)
+		t.buffer = math.max(1, t.buffer - lost)
+		t.low = true
+	end
+
+	-- "Better fist fights: Off" is the game's own fight: whoever you punch or grab has no hidden health for as
+	-- long as it goes on, so punches, holds and knockouts do what they do without the mod.
+	function T.strip(t: { [string]: any })
+		local h = t.handle
+		local hp = N.health(h)
+		if t.bare or not T.check_health(t, hp) then
+			return
+		end
+		local real = math.min(hp - t.buffer, t.base_max)
+		if real <= 0 then
+			return
+		end
+		if F.game_out(t) then
+			real = math.min(real, math.floor(t.base_max / 3)) -- where the game leaves them after a knockout
+		end
+		if t.owned_max ~= t.base_max then
+			local undone = T.reset_max(t)
+			local now = N.health(h)
+			if undone and t.max_pending then
+				t.max_pending = false -- their maximum can't be taken down: all stays as it was
+				return
+			elseif not undone or (now ~= hp and now ~= math.min(hp, t.base_max)) then
+				T.forget(t, true, "external")
+				return
+			end
+		end
+		N.set_health(h, real)
+		t.buffer, t.extra = 0, 0
+		t.last_hp = N.health(h) or real
+		t.bare, t.low, t.buf_retry_t = true, nil, -1
+	end
+
+	-- the fight is over, or you draw a weapon: the hidden health goes back on
+	function T.clothe(t: { [string]: any })
+		t.bare, t.buf_tries = nil, 0
+		if t.buf_want > 0 then
+			T.apply_buffer(t)
+		end
+	end
+
+	-- back up: the fight stopped, you drew a gun, or they came round
+	function T.raise(t: { [string]: any })
+		local h = t.handle
+		local hp = N.health(h)
+		if not t.low or not T.check_health(t, hp) or hp <= 0 then
+			return
+		end
+		local to = hp + math.max(0, t.owned_max - t.base_max - t.extra - t.buffer)
+		N.set_health(h, to)
+		t.last_hp = N.health(h) or hp
+		t.buffer += t.last_hp - hp
+		t.low = nil
+	end
+
+	-------------------------------------------------------------------------------------------------
+	-- What ends it. The mod decides how people live through a shot, so it also has to say when they
+	-- don't any more: each one makes the end likelier, and none of it goes on forever.
+	-------------------------------------------------------------------------------------------------
+	-- counts a shot to the head; false when it wasn't one, or only the second half of the last
+	function W.head_shot(t: { [string]: any }, hit: { [string]: any }): boolean
+		if hit.cls ~= "gun" or (hit.zone ~= "head" and hit.zone ~= "neck") or S.now - t.hs_t < 0.05 then
+			return false
+		end
+		t.hs += 1
+		t.hs_t = S.now
+		return true
+	end
+
+	-- Does headshot number n kill? The first: Instant death and the gun's Headshot decide; lying there or
+	-- out cold most die of it. From then on it gets much likelier, up to Headshots to kill.
+	function W.head_ends(n: number, wm: { [string]: number }?, lying: boolean): boolean
+		local most = math.max(1, math.floor(cfg.head_max + 0.5))
+		if not cfg.head_survive or n >= most then
+			return true
+		end
+		local p = Wp.head_kills(wm or Wp.ONE)
+		if lying then
+			p = math.max(p, 0.75, cfg.downed_finish * 5)
+		end
+		return chance(math.max(p, (math.max(0, n - 1) / (most - 1)) ^ 0.3))
+	end
+
+	-- a shot to the body of someone who is down: p for the first, more for every next one, the 12th at the latest
+	function W.body_ends(t: { [string]: any }, p: number): boolean
+		t.gs += 1
+		return t.gs >= 12 or chance(p * (0.5 + 0.5 * t.gs))
 	end
 
 	-------------------------------------------------------------------------------------------------
@@ -531,6 +654,11 @@ function Reactions.install(ctx)
 	-- alive on a little real health (people who will live)
 	function W.set_real(t: { [string]: any }, part: number)
 		local real = math.max(10, math.floor(T.real_max(t) * part))
+		if t.low then
+			t.last_hp = N.health(t.handle) or t.last_hp
+			t.buffer = math.max(1, t.last_hp - real)
+			return
+		end
 		N.set_health(t.handle, t.buffer + real)
 		t.last_hp = N.health(t.handle) or (t.buffer + real)
 	end
@@ -728,6 +856,7 @@ function Reactions.install(ctx)
 		local h = t.handle
 		local shot = t.wounds > 0 or t.head_kill == true or t.heavy == true
 		local head = t.head_kill == true or (shot and t.wound_tag ~= nil and BONE_ZONE[t.wound_tag] == "head")
+		F.come_round(t)
 		Fx.stop(t)
 		W.set_real(t, 0.35)
 		T.release(t)
@@ -915,13 +1044,14 @@ function Reactions.install(ctx)
 
 	-- A headshot they live through (for now): stand dazed, drop and seize, stumble off brain-damaged, or
 	-- lie there crying. A weak gun (its Headshot value under 100%) leaves more of them on their feet.
-	function W.head_survivor(t: { [string]: any }, bone: number?, revived: boolean?)
+	function W.head_survivor(t: { [string]: any }, bone: number?, revived: boolean?, lying: boolean?)
 		t.head_k = math.clamp(Wp.mult(S.gun).head, 0.2, 3)
 		local k = t.head_k ^ 0.7
+		local up = if lying then 0 else 1
 		local kind = pick({
-			{ "stand", cfg.w_hs_stand / k }, { "seize", cfg.w_hs_seize * k }, { "stumble", cfg.w_hs_stumble / k },
-			{ "down", cfg.w_hs_down * k },
-		}, "stand")
+			{ "stand", cfg.w_hs_stand / k * up }, { "seize", cfg.w_hs_seize * k },
+			{ "stumble", cfg.w_hs_stumble / k * up }, { "down", cfg.w_hs_down * k },
+		}, if lying then "down" else "stand")
 		if W.can_clasp(t) then
 			W.clasp_ready(t) -- the hand goes to the head once they're up
 		end
@@ -1118,13 +1248,14 @@ function Reactions.install(ctx)
 		local hard = t.hard_fall
 		t.hard_fall = false
 		t.wake_daze = hard
+		t.unko_until = nil -- if the game has them out cold too, good
 		t.ko_dies = dies == true or (cause == "bat" and chance(cfg.bat_ko_fatal))
 		t.live = not t.ko_dies
 		-- passing out from blood loss: no arms up, no seizure
 		local quiet = cause == "wounds"
 		t.ko_posture = not quiet and chance(cfg.posture_chance * (if strong then 1.2 else 0.8) * (if hard then 1.5 else 1.0))
 		t.ko_seize = not quiet and chance(cfg.seizure_chance * (if strong then 1.15 else 0.7) * (if hard then 1.4 else 1.0))
-		t.ko_frac = 0
+		t.ko_frac, t.ko_slow = 0, nil
 		local dur = rand_range(cfg.ko_min_s, cfg.ko_max_s) * (if cause == "bat" then 1.5 else 1.0)
 		if not t.ko_dies and not chance(cfg.wake_chance) then
 			dur *= 2 -- out a long time
@@ -1157,12 +1288,13 @@ function Reactions.install(ctx)
 		if cfg.log_hits then
 			log(string.format("%s: out for %.0f s%s%s%s%s", why, t.end_t - S.now, if t.ko_posture then ", arms up" else "",
 				if t.ko_seize then ", seizure" else "", if t.ko_dies then ", won't wake" else "",
-				if hard then ", hard fall" else ""))
+				if t.game_ko then ", the game's knockout too" elseif hard then ", hard fall" else ""))
 		end
 	end
 
 	function W.wake(t: { [string]: any })
 		local h = t.handle
+		F.come_round(t)
 		Fx.stop(t)
 		W.unsilence(t)
 		call("PED::_UNBLOCK_PED_GETUP", "h->", h)
@@ -2658,7 +2790,7 @@ function Reactions.install(ctx)
 	-- still happen: N.ragdoll lifts this first).
 	function F.lock(t: { [string]: any })
 		t.lock_until = S.now + 4.0
-		if not cfg.fight_on or not cfg.fight_stand or t.rag_lock then
+		if not cfg.fight_on or not cfg.fight_stand or t.rag_lock or t.low then
 			return
 		end
 		t.rag_lock = true
@@ -2686,7 +2818,9 @@ function Reactions.install(ctx)
 		if t.state == "watch" and t.punches < 1 and F.unaware(t) then
 			return false
 		end
-		if hit.cls == "fist" and N.flag("PED::IS_PED_BEING_STEALTH_KILLED", t.handle) then
+		-- nearly out already, choked out or thrown in a hold: that's a knockout
+		if hit.cls == "fist" and (t.ko_frac >= 0.8 or F.held(t)
+			or N.flag("PED::IS_PED_BEING_STEALTH_KILLED", t.handle)) then
 			return false
 		end
 		hit.takedown, hit.soft = false, true
@@ -2698,13 +2832,209 @@ function Reactions.install(ctx)
 	function F.unko_tick(t: { [string]: any })
 		if S.now >= (t.unko_next or 0) then
 			t.unko_next = S.now + 0.25
-			if N.flag("PED::WAS_PED_KNOCKED_OUT", t.handle) then
+			if not t.unko_own and F.held(t) then
+				t.unko_until = nil -- you have hold of them now: what the game makes of that stands
+				return
+			end
+			if F.game_out(t) then
 				call("PED::_REMOVE_KNOCKED_OUT_STATE", "h->", t.handle)
-				log_once("unko", "fight: the game had knocked someone out with one punch; the fight goes on")
+				if not t.unko_own then
+					log_once("unko", "fight: the game had knocked someone out with one punch; the fight goes on")
+				end
 			end
 		end
 		if S.now >= t.unko_until then
-			t.unko_until = nil
+			t.out_stuck = t.unko_own and F.game_out(t) -- the game's word for it stays: no use asking again
+			t.unko_until, t.unko_own = nil, nil
+		end
+	end
+
+	-- does the game itself have them knocked out?
+	function F.game_out(t: { [string]: any }): boolean
+		return not t.out_stuck and N.flag("PED::WAS_PED_KNOCKED_OUT", t.handle)
+	end
+
+	-- The game's critical hits are off for people the mod watches. Next to them with bare hands they're allowed:
+	-- a knockout from behind or in a hold may be one of those.
+	function F.rules(t: { [string]: any })
+		t.rule_next = S.now + 0.3
+		local near = S.weapon_cls == "fist" and not S.in_vehicle and N.dist(t.handle) < (if t.near then 9 else 6)
+		if near == (t.near == true) then
+			return
+		end
+		t.near = near
+		if near then
+			T.flag_off(t, "crit")
+		elseif cfg.guard_on then
+			T.flag_on(t, "crit")
+		end
+	end
+
+	-- The game's knockouts are allowed again: for the last punch, and for everything while you hold them.
+	function F.free(t: { [string]: any }, hold: boolean?)
+		t.freed = true
+		T.flag_off(t, "knockout")
+		if hold then
+			T.flag_off(t, "finisher")
+		end
+		if t.rag_lock then
+			F.unlock(t)
+		end
+	end
+
+	-- can this punch be the game's own knockout? At its line, or with no hidden health
+	function F.at_line(t: { [string]: any }): boolean
+		return cfg.fight_on and (t.low == true or t.buffer < 1000)
+	end
+
+	-- can the last punch be the game's own knockout?
+	function F.own_line(): boolean
+		return T.line_ok ~= false and cfg.fight_on and cfg.ko_on and cfg.fist_ko
+	end
+
+	-- One punch short of a knockout: the next one can be the game's. What the mod leaves to luck (a one-punch
+	-- knockout, the last bit while they're rocked, a delayed one) is rolled here, that one punch ahead.
+	function F.ripen(t: { [string]: any }, head: boolean)
+		local st = t.state
+		if t.low or not F.own_line() or (st ~= "watch" and st ~= "rocked" and st ~= "daze") then
+			return
+		end
+		local left = 1 - t.ko_frac - 1.3 / math.max(1, t.need_fist)
+		local floor = if t.buffer < 1000 then t.owned_max / 3 else 0 -- without hidden health that line comes first
+		if T.real(t) > floor + F.punch_cap(t) * 1.5 and not (head and chance(cfg.ko_lucky)) then
+			if left > 0 and not (st == "rocked" and head and left < 0.15 and chance(0.3)) then
+				return
+			elseif st == "watch" then
+				if t.ko_slow == nil then
+					t.ko_slow = chance(cfg.ko_delay)
+				end
+				if t.ko_slow then
+					return -- out on their feet first (F.knockout)
+				end
+			end
+		end
+		F.ripe(t)
+	end
+
+	function F.ripe(t: { [string]: any })
+		if F.own_line() and (t.buffer < 1000 or T.lower(t)) then
+			F.free(t)
+		end
+	end
+
+	-- You have hold of them: the game's rules, so choking them out or throwing them ends the way it does in the
+	-- game. True when that knocked them out.
+	function F.hold_tick(t: { [string]: any }): boolean
+		if not t.freed then
+			F.free(t, true)
+		end
+		if not cfg.fight_on then
+			t.own_t = S.now
+			T.strip(t)
+			return S.tracked[t.handle] ~= t
+		end
+		if S.now >= (t.out_next or 0) then
+			t.out_next = S.now + 0.2
+			if F.game_out(t) then
+				F.game_ko(t)
+				return true
+			end
+		end
+		return false
+	end
+
+	-- a punch in the game's own fight ("Better fist fights: Off"): the mod only adds the blood
+	function F.leave(t: { [string]: any }, hit: { [string]: any }): boolean
+		t.own_t = S.now
+		if not t.bare then
+			F.free(t, true)
+			T.strip(t)
+			if S.tracked[t.handle] == t and not t.bare then
+				return false
+			end
+		end
+		S.last_event = "punch (" .. hit.zone .. ")"
+		return true
+	end
+
+	-- The game knocked them out: its yellow marker, and to the game they are out cold. The mod's knockout
+	-- (arms up, a seizure, coming round) plays on top.
+	function F.game_ko(t: { [string]: any }, hit: { [string]: any }?)
+		F.own_seen(t)
+		if hit ~= nil then
+			t.punches += 1
+			t.last_punch = S.now
+			B.on_hit(t, hit)
+		end
+		t.let_go, t.ko_pending = true, false
+		t.hard_fall = cfg.hard_fall and not F.held(t) and F.facing(t)
+		W.start_ko(t, "fist", if F.held(t) then "knocked out in a hold" else "knocked out", t.state == "daze" and t.fatal)
+		F.ko_fx()
+	end
+
+	function F.own_seen(t: { [string]: any })
+		t.ko_look, t.game_ko = nil, true
+		T.line_ok, T.line_miss = true, 0
+		log_once("game_ko", "fight: a knockout is the game's own now too (its yellow marker)")
+	end
+
+	-- They died at the game's line, of a punch: here that line kills instead of knocking out. Never again, then.
+	function F.line_kills(t: { [string]: any })
+		if not t.low or T.line_ok ~= nil or t.state == "ko" or S.weapon_cls ~= "fist" or S.in_vehicle then
+			return
+		end
+		local ok, src = call("PED::GET_PED_SOURCE_OF_DEATH", "h->h", t.handle)
+		if ok and src ~= S.player then
+			return -- someone else did it
+		end
+		T.line_ok = false
+		log("fight: a last punch kills here instead of knocking out, so from now on the mod does the knockouts alone")
+	end
+
+	-- a last punch landed: the game may take a moment to say so
+	function F.look(t: { [string]: any })
+		if F.game_out(t) then
+			if t.state == "watch" or t.state == "rocked" or t.state == "daze" then
+				F.game_ko(t)
+			else
+				F.own_seen(t)
+			end
+		elseif S.now >= t.ko_look then
+			t.ko_look = nil
+			T.line_miss += 1
+			if T.line_ok == nil and T.line_miss >= 4 then
+				T.line_ok = false
+				log("fight: the game makes no knockout of the last punch here, so the mod does it alone")
+			end
+		end
+	end
+
+	-- They wake up: out of the game's knockout as well, and the hidden health goes back up.
+	function F.come_round(t: { [string]: any })
+		if not t.low and not t.game_ko then
+			return
+		end
+		if F.game_out(t) then
+			call("PED::_REMOVE_KNOCKED_OUT_STATE", "h->", t.handle)
+		end
+		t.ko_look, t.game_ko, t.ko_slow = nil, nil, nil
+		t.unko_until, t.unko_own = S.now + 3.0, true
+		T.raise(t)
+	end
+
+	-- Punches stopped, a weapon in your hand, or the hold is over: the mod's rules again.
+	function F.settle(t: { [string]: any })
+		local armed = S.weapon_cls ~= "fist" or S.in_vehicle
+		if t.low and t.state ~= "ko" and (armed or T.line_ok == false or S.now - t.last_punch > 8) then
+			T.raise(t)
+		elseif t.bare and S.now >= (t.bare_next or 0) and (armed or S.now - t.own_t > 8) and not F.held(t) then
+			t.bare_next = S.now + 0.5
+			if not (F.game_out(t) and T.on_ground(t)) then
+				T.clothe(t)
+			end
+		end
+		if S.tracked[t.handle] == t and t.freed and not t.low and not t.bare and t.state ~= "ko" and not F.held(t) then
+			t.freed = nil
 		end
 	end
 
@@ -2766,15 +3096,35 @@ function Reactions.install(ctx)
 	-- You have hold of them (the game's grapple, standing or on top). Nothing of the mod may throw them
 	-- off their feet then: it pushed you off and ended it.
 	function F.clinched(t: { [string]: any }): boolean
-		if S.player == nil or S.weapon_cls ~= "fist" or S.in_vehicle then
+		if not F.grabbing() then
 			return false
 		end
 		if S.now >= (t.clinch_next or 0) then
 			t.clinch_next = S.now + 0.15
-			t.clinch = N.dist(t.handle) < 2.2 and N.flag("PED::GET_PED_IS_GRAPPLING", S.player)
-				and N.flag("PED::GET_PED_IS_BEING_GRAPPLED", t.handle)
+			t.clinch = N.dist(t.handle) < 2.2 and N.flag("PED::GET_PED_IS_BEING_GRAPPLED", t.handle)
+		end
+		if t.clinch then
+			t.held_t = S.now
 		end
 		return t.clinch == true
+	end
+
+	-- do you have hold of anyone?
+	F.grab_next, F.grab = 0, false
+	function F.grabbing(): boolean
+		if S.player == nil or S.weapon_cls ~= "fist" or S.in_vehicle then
+			return false
+		end
+		if S.now >= F.grab_next then
+			F.grab_next = S.now + 0.1
+			F.grab = N.flag("PED::GET_PED_IS_GRAPPLING", S.player)
+		end
+		return F.grab
+	end
+
+	-- in your hold, or just thrown or let go
+	function F.held(t: { [string]: any }): boolean
+		return F.clinched(t) or S.now - (t.held_t or -9) < 1.5
 	end
 
 	-- a punch while you hold them: it hurts, bleeds and counts, and only the knockout itself ends it
@@ -2785,7 +3135,7 @@ function Reactions.install(ctx)
 		B.on_hit(t, hit)
 		F.ko_points(t, hit, if hit.soft then 2 else 1)
 		F.tire(t, 0.04)
-		if cfg.ko_on and cfg.fist_ko and (t.ko_frac >= 1 or hp - t.buffer <= 1) then
+		if cfg.ko_on and cfg.fist_ko and (t.ko_frac >= 1 or hp - t.buffer <= 1 or hit.takedown) then
 			t.let_go = true
 			W.start_ko(t, "fist", "knocked out in a hold")
 			F.ko_fx()
@@ -2849,13 +3199,14 @@ function Reactions.install(ctx)
 		t.punches += 1
 		t.last_punch = S.now
 		-- a fair fight (they know, or it isn't the first punch): the game's one-punch knockouts are off
-		if not bat and cfg.guard_on and (t.punches >= 2 or not F.unaware(t)) then
+		if not bat and cfg.guard_on and not t.low and not F.held(t) and (t.punches >= 2 or not F.unaware(t)) then
 			T.flag_on(t, "knockout")
 			T.flag_on(t, "finisher")
 		end
 		if hit.takedown then
-			if not bat and cfg.ko_on and cfg.fist_ko then
-				W.start_ko(t, "fist", "taken down")
+			-- the game's own knockout in one blow: a knockout, with the mod's own switched off too
+			if hit.crit or (not bat and cfg.ko_on and cfg.fist_ko) then
+				W.start_ko(t, if bat then "bat" else "fist", "taken down")
 			else
 				W.collapse(t, 0.5, "takedown")
 			end
@@ -2892,7 +3243,7 @@ function Reactions.install(ctx)
 			return true
 		end
 		if cfg.ko_on then
-			local lucky = head and not bat and chance(cfg.ko_lucky)
+			local lucky = head and not bat and not F.own_line() and chance(cfg.ko_lucky) -- (else F.ripen)
 			if t.ko_frac >= 1 or lucky then
 				F.knockout(t, if bat then "bat" else "fist", if lucky then "one-punch knockout" else "knocked out")
 				return true
@@ -3132,8 +3483,10 @@ function Reactions.install(ctx)
 	-- A knockout punch: sometimes out on their feet first (a stagger, then down). Knocked out from the
 	-- front they fall backwards and the head hits the ground: a hard fall is worse.
 	function F.knockout(t: { [string]: any }, cause: string, why: string)
-		if cause == "fist" and chance(cfg.ko_delay) then
+		if cause == "fist" and (if t.ko_slow == nil then chance(cfg.ko_delay) else t.ko_slow) then
+			t.ko_slow = false
 			F.start_rocked(t, true)
+			F.ripe(t) -- one more punch now is the game's knockout
 			return
 		end
 		t.hard_fall = cfg.hard_fall and F.facing(t)
@@ -3253,7 +3606,11 @@ function Reactions.install(ctx)
 
 	-- The game owns both sides of the mounted attack. Give the player time for
 	-- follow-up punches instead of interrupting the pair with a fall or an early KO.
-	F.MOUNT_MIN, F.MOUNT_MAX = 15, 40
+	-- It takes about as many punches as a knockout does (15 to 40 for a knockout after 22 to 34).
+	function F.mount_limit(): number
+		local lo = math.max(5, math.floor(cfg.ko_fist_min * 0.68 + 0.5))
+		return rand_int(lo, math.max(lo + 3, math.floor(cfg.ko_fist_max * 1.18 + 0.5)))
+	end
 
 	function F.mount_allowed(t)
 		return cfg.fight_on and cfg.ground_fight and cfg.ko_on and cfg.fist_ko
@@ -3317,7 +3674,7 @@ function Reactions.install(ctx)
 			log("mounted finisher: health changed before finish, cancelled")
 			return true
 		end
-		local fatal = chance(cfg.mount_fatal)
+		local fatal = if m.fatal == nil then chance(cfg.mount_fatal) else m.fatal
 		log(string.format("mounted finisher: %d/%d hits, %.2f s, %s", m.hits, m.limit, S.now - m.start,
 			if fatal then "fatal" else "KO, stay down"))
 		t.ko_pending, t.hard_fall = false, false
@@ -3326,6 +3683,9 @@ function Reactions.install(ctx)
 		else
 			t.mount_ko, t.mount_check = true, S.now + 0.35
 			W.start_ko(t, "fist", "mounted finisher")
+			if t.low then
+				t.ko_look = S.now + 0.4
+			end
 		end
 		return true
 	end
@@ -3377,7 +3737,10 @@ function Reactions.install(ctx)
 			t.mount = nil
 			return true
 		end
-		if next_hp ~= hp then
+		if t.low then
+			t.buffer = math.max(1, hp - (before - damage)) -- at the game's line: only the hidden part changes
+			next_hp = hp
+		elseif next_hp ~= hp then
 			N.set_health(h, next_hp)
 			local actual = N.health(h)
 			if actual ~= next_hp then
@@ -3389,7 +3752,7 @@ function Reactions.install(ctx)
 			if not T.check_health(t, next_hp) then return true end
 		end
 		if not t.mount then
-			t.mount = {player=S.player, start=S.now, hits=0, limit=rand_int(F.MOUNT_MIN, F.MOUNT_MAX)}
+			t.mount = {player=S.player, start=S.now, hits=0, limit=F.mount_limit()}
 			if t.rag_lock then F.unlock(t) end
 			P.release(h)
 			Fx.stop(t)
@@ -3408,7 +3771,12 @@ function Reactions.install(ctx)
 			B.on_hit(t, hit)
 		end
 		if cfg.log_hits then U.log_hit(t, hit, next_hp) end
-		if m.hits >= m.limit then F.end_mount(t, "limit") end
+		if m.hits >= m.limit then
+			F.end_mount(t, "limit")
+		elseif new_punch and m.hits == m.limit - 1 then
+			m.fatal = chance(cfg.mount_fatal) -- one to go: if it won't kill them, the game can knock them out
+			if not m.fatal then F.ripe(t) end
+		end
 		return true
 	end
 
@@ -3540,6 +3908,7 @@ function Reactions.install(ctx)
 		t.after_done = true
 		if t.state ~= "watch" then
 			-- coming round: back on their feet, weak
+			F.come_round(t)
 			Fx.stop(t)
 			W.set_real(t, 0.3)
 			T.release(t)
@@ -3635,7 +4004,8 @@ function Reactions.install(ctx)
 			F.ko_points(t, hit, if hit.soft then 2.5 else 1.3) -- rocked: out sooner
 			F.tire(t, 0.06)
 			if hit.takedown or (lethal and cfg.ko_on and cfg.fist_ko)
-				or (not lethal and cfg.ko_on and head and (t.ko_frac >= 1 or (t.ko_frac >= 0.85 and chance(0.3)))) then
+				or (not lethal and cfg.ko_on and head and (t.ko_frac >= 1
+					or (t.ko_frac >= 0.85 and (cause == "bat" or not F.own_line()) and chance(0.3)))) then
 				t.ko_pending = false
 				t.hard_fall = cfg.hard_fall and F.facing(t)
 				W.start_ko(t, cause, "rocked, then knocked out")
@@ -4879,7 +5249,8 @@ function Reactions.install(ctx)
 		log(string.format("hit (%s): %s %s, damage %d (game %d), health left %d, bone %s (%s), %s%s%s", t.state, hit.cls,
 			hit.zone, hit.dmg, hit.raw, hp - t.buffer, U.bone_text(hit.bone), hit.how,
 			if hit.down then "on the ground" else "standing", if hit.behind then ", from behind" else "",
-			if hit.takedown then ", takedown" else ""))
+			if hit.takedown then ", takedown" elseif t.low then ", last punch"
+				elseif hit.cls == "gun" and t.hs_t == S.now then ", headshot " .. t.hs else ""))
 	end
 
 	-- Every death counts once, as your kill only if you did it: people the mod watched (from their
@@ -4957,6 +5328,7 @@ function Reactions.install(ctx)
 	function U.died(t: { [string]: any })
 		local h = t.handle
 		local st = t.state
+		F.line_kills(t)
 		-- killed outright while on their feet: the revive catch may bring them back (experimental)
 		if (st == "watch" or st == "stun" or st == "panic" or st == "shock" or st == "rocked" or st == "daze")
 			and T.revive(h, t) then
@@ -5024,6 +5396,9 @@ function Reactions.install(ctx)
 		if t.rag_lock and hit.cls ~= "fist" then
 			F.unlock(t)
 		end
+		if hit.cls == "fist" and not cfg.fight_on and F.leave(t, hit) then
+			return
+		end
 		if not hit.down and (hit.cls == "fist" or hit.cls == "blunt") and F.on_hit(t, hit, lethal) then
 			return
 		end
@@ -5049,6 +5424,13 @@ function Reactions.install(ctx)
 		if hit.down then
 			if lethal and hit.cls == "fist" and cfg.ko_on and cfg.fist_ko then
 				W.start_ko(t, "fist", "beaten unconscious")
+			elseif hit.cls == "gun" and (zone == "head" or zone == "neck") then
+				S.stats.headshots += 1
+				if t.buffer <= 0 or W.head_ends(t.hs, hit.wm, true) then
+					W.collapse(t, 0, "shot in the head")
+				else
+					W.head_survivor(t, bone, false, true)
+				end
 			elseif lethal then
 				W.collapse(t, 0, "died on the ground")
 			elseif hit.melee and cfg.ko_on then
@@ -5060,6 +5442,9 @@ function Reactions.install(ctx)
 				else
 					F.ground_hit(t)
 				end
+			elseif hit.cls == "gun" then
+				W.worsen(t, hit) -- shot lying there: they stay down with it
+				W.start_downed(t, if zone == "leg" then "leg" else "drop", bone, false)
 			else
 				W.flinch(t, hit.raw)
 			end
@@ -5067,13 +5452,8 @@ function Reactions.install(ctx)
 		end
 		if zone == "head" then
 			S.stats.headshots += 1
-			if hit.cls == "gun" and t.hmult then
-				T.check_mult(hit.lost or hit.raw)
-			end
-			local blade = hit.cls == "blade"
 			if lethal or hit.cls == "gun" then
-				if not cfg.head_survive or blade or t.buffer <= 0
-					or chance(Wp.head_kills(hit.wm or Wp.ONE)) then
+				if hit.cls == "blade" or t.buffer <= 0 or W.head_ends(math.max(1, t.hs), hit.wm, false) then
 					W.collapse(t, 0.3, "headshot")
 				else
 					W.head_survivor(t, bone)
@@ -5200,9 +5580,9 @@ function Reactions.install(ctx)
 			W.start_ko(t, "head", "head wound: knocked down", t.fatal)
 			return
 		end
-		-- a headshot survivor hit again: knocked down, not always killed (a second headshot mostly is)
+		-- a headshot survivor hit again: knocked down, not always killed (a second headshot mostly does)
 		if t.kind == "shot" and hit.cls ~= "car" and not hit.takedown
-			and not (hit.zone == "head" and chance(0.6)) then
+			and not (hit.zone == "head" and (if hit.cls == "gun" then W.head_ends(t.hs, hit.wm, hit.down) else chance(0.6))) then
 			local fatal = t.fatal or chance(0.35)
 			if hit.zone == "head" or chance(0.5) then
 				W.start_ko(t, "head", "head wound: shot again, down", fatal)
@@ -5257,9 +5637,13 @@ function Reactions.install(ctx)
 			return
 		end
 		local torso = hit.zone ~= "arm" and hit.zone ~= "leg"
-		local finish = if head then math.min(1, cfg.downed_finish * 2.5)
-			elseif torso or not cfg.downed_limb_survive then cfg.downed_finish else 0
-		if chance(finish) then
+		local ends = false
+		if head and hit.cls == "gun" then
+			ends = W.head_ends(t.hs, hit.wm, true)
+		elseif torso or not cfg.downed_limb_survive then
+			ends = W.body_ends(t, cfg.downed_finish * (if head then 2.5 else 1))
+		end
+		if ends then
 			T.shot_dir(t)
 			W.collapse(t, 0, name .. ": finished off")
 			return
@@ -5294,9 +5678,14 @@ function Reactions.install(ctx)
 		end
 		if not melee then
 			local torso = hit.zone ~= "arm" and hit.zone ~= "leg"
-			local finish = if hit.zone == "head" or hit.zone == "neck" then math.min(1, cfg.downed_finish * 2.5)
-				elseif torso or hp - t.buffer <= 0 then math.min(1, cfg.downed_finish * 1.5) else 0
-			if chance(finish) then
+			local head = hit.zone == "head" or hit.zone == "neck"
+			local ends = false
+			if head and hit.cls == "gun" then
+				ends = W.head_ends(t.hs, hit.wm, true)
+			elseif torso or hp - t.buffer <= 0 then
+				ends = W.body_ends(t, cfg.downed_finish * (if head then 2.5 else 1.5))
+			end
+			if ends then
 				W.collapse(t, 0, "killed while out cold", nil, nil, true)
 				return
 			end
@@ -5322,12 +5711,14 @@ function Reactions.install(ctx)
 		end
 		if hit.cls == "fist" or hit.cls == "blunt" then
 			local cause = if hit.cls == "blunt" then "bat" else "fist"
-			if hit.takedown or (lethal and hit.cls == "blunt") then
+			t.punches += 1
+			t.last_punch = S.now
+			if hit.cls == "blunt" and (lethal or hit.takedown) then
 				W.collapse(t, 0.5, "concussed: beaten to death")
 				return
 			end
 			F.ko_points(t, hit, if hit.soft then 2.5 else 1.2) -- already concussed: goes out sooner
-			if (lethal and cfg.ko_on and cfg.fist_ko) or (not lethal and cfg.ko_on and t.ko_frac >= 1) then
+			if hit.takedown or (lethal and cfg.ko_on and cfg.fist_ko) or (not lethal and cfg.ko_on and t.ko_frac >= 1) then
 				W.start_ko(t, cause, "concussed: knocked out", t.fatal)
 				return
 			end
@@ -5388,7 +5779,7 @@ function Reactions.install(ctx)
 			N.voice(t, if rand() < 0.7 then "moan" else "hit", 1.5)
 		end
 		T.measure(t)
-		if t.buf_retry_t > 0 and S.now >= t.buf_retry_t then
+		if t.buf_retry_t > 0 and S.now >= t.buf_retry_t and not t.low then
 			t.buf_retry_t = -1
 			T.apply_buffer(t)
 			if S.tracked[t.handle] ~= t then return end
@@ -5932,8 +6323,11 @@ function Reactions.install(ctx)
 					if hit.zone == "head" and hit.cls == "gun" then
 						t.head_kill = true -- if they die of it, a head kill
 					end
+					W.head_shot(t, hit)
 				end
-				if (t.mount or hit.cls == "fist") and F.mount_hit(t, hit, hp) then return end
+				local fists = hit.cls == "fist" and (st == "watch" or st == "rocked" or st == "daze")
+				local out = fists and F.at_line(t) and not t.mount and F.game_out(t)
+				if not out and (t.mount or hit.cls == "fist") and F.mount_hit(t, hit, hp) then return end
 				hp = H.scale(t, hit, hp)
 				t.last_hp = hp
 				t.seen_t = S.now
@@ -5944,11 +6338,21 @@ function Reactions.install(ctx)
 					t.sn_cap = S.now + 2.5
 				end
 				local f = U.HIT[st]
-				if hit.cls == "fist" and (st == "watch" or st == "rocked" or st == "daze") and F.clinched(t) then
-					f = F.clinch_hit
+				if fists and F.at_line(t) and (out or F.game_out(t)) then
+					f = F.game_ko
+				elseif fists then
+					if t.low and cfg.fight_on and hp <= t.owned_max / 3 then
+						t.ko_look = S.now + 0.3 -- was that the game's knockout?
+					end
+					if F.clinched(t) then
+						f = F.clinch_hit
+					end
 				end
 				if f ~= nil then
 					f(t, hit, hp)
+				end
+				if hit.cls == "fist" and S.tracked[h] == t then
+					F.ripen(t, hit.zone == "head" or hit.zone == "neck")
 				end
 				if S.now < t.sn_cap then
 					P.queue(h, 0, 0, 0, 0.7, 0.05, 2.0)
@@ -5983,6 +6387,14 @@ function Reactions.install(ctx)
 				if cfg.log_hits then
 					U.log_hit(t, hit, hp)
 				end
+				if W.head_shot(t, hit) then
+					t.head_kill = true
+					if W.head_ends(t.hs, hit.wm, hit.down or st == "ko" or st == "downed") then
+						t.last_hp = hp
+						W.collapse(t, 0, "shot in the head again", nil, nil, true)
+						return
+					end
+				end
 			end
 			t.last_hp = hp
 		else
@@ -5993,6 +6405,20 @@ function Reactions.install(ctx)
 			t.heart_t = -1
 			W.collapse(t, 0.1, "heart shot", nil, nil, t.state == "ko")
 			return
+		end
+		if t.ko_look ~= nil then
+			F.look(t)
+		end
+		if S.now >= (t.rule_next or 0) then
+			F.rules(t)
+		end
+		if (F.grabbing() or t.held_t) and (t.state == "watch" or t.state == "rocked" or t.state == "daze")
+			and not t.mount and F.held(t) and F.hold_tick(t) then
+			return
+		end
+		if t.low or t.freed or t.bare then
+			F.settle(t)
+			if S.tracked[h] ~= t then return end
 		end
 		if t.unko_until ~= nil then
 			F.unko_tick(t)

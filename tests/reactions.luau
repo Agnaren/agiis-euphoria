@@ -2,7 +2,7 @@
 -- a dripping face, bodies that lie still. Reported by players of 7.5.5; none of it may come back.
 local function boot()
 -- INSERT SCRIPT
-    return {S=S,T=T,U=U,N=N,F=F,W=W,B=B,P=P,K=K,cfg=cfg,M=M,DEFAULTS=DEFAULTS,
+    return {S=S,T=T,U=U,N=N,F=F,W=W,B=B,P=P,K=K,cfg=cfg,M=M,Pn=Pn,Sv=Sv,DEFAULTS=DEFAULTS,PRESETS=PRESETS,
         seed=function(n) rng_state = 0x2545F491+n*104729 for _ = 1, 20 do rand() end end}
 end
 local passed = 0
@@ -66,7 +66,7 @@ local function start(options, stored)
         bone = bit32.band(bone, 0xffffffff)
         local raised = bone == w.hand and (w.clip == "intro" or w.clip == "loop") -- the game's animation holds the head
         local up = if lying() then 0.2 elseif bone == HEAD or raised then 1.65 else 1
-        return w.x, w.y, up
+        return w.x + (if bone == w.elsewhere then 0.7 else 0), w.y, up
     end
     replies["CAMERA::GET_GAMEPLAY_CAM_COORD"] = function() return 0, -3, 1.7 end
     replies["CAMERA::GET_GAMEPLAY_CAM_ROT"] = function() return -5, 0, 0 end
@@ -125,6 +125,11 @@ local function start(options, stored)
     function w.hit(bone, damage)
         w.bone, w.by, w.shot = bone, true, w.weapon == PISTOL
         w.hp = math.max(0, w.hp-damage)
+        -- the game's own knockout (its yellow marker): a punch that takes them to a third of the maximum
+        if w.line and w.weapon == HANDS and w.hp <= math.floor(w.mx/3) and w.flags[242] ~= true then
+            w.gameKo, w.rag = true, math.max(w.rag, w.t+20)
+            if w.line == "kills" then w.gameKo, w.hp = false, 0 end
+        end
         w.run(1/HZ)
         w.shot = false
     end
@@ -225,7 +230,13 @@ do
 end
 do
     local a, w = start({guard_on=true})
-    check("The game's critical hits are off while the mod watches", w.flags[209] == true and a.T.flag_ok.crit == true)
+    check("Next to them with bare hands the game's own rules stay on", w.flags[209] ~= true)
+    w.weapon = PISTOL
+    w.run(0.6)
+    check("The game's critical hits are off once you have a gun", w.flags[209] == true and a.T.flag_ok.crit == true)
+    w.weapon = HANDS
+    w.run(0.6)
+    check("Put it away and they're back", w.flags[209] == false)
     w.weapon = PISTOL
     w.run(0.6)
     w.bone = CHEST
@@ -262,13 +273,13 @@ do
             end
         end
         if n <= 6 then early += 1 end
-        if w.gameKo then thrown += 1 end
+        if w.gameKo and w.person() and w.person().state ~= "ko" then thrown += 1 end
         table.insert(counts, n)
     end
     table.sort(counts)
     check(string.format("A fight takes about 25 punches or more, takedowns included (middle: %d)", counts[12]), counts[12] >= 20)
     check(string.format("It rarely ends within six (%d of 24)", early), early <= 4)
-    check("The game's own knockout is undone every time", thrown == 0)
+    check("The game's own knockout is undone until they are nearly out", thrown == 0)
 end
 do
     local a, w = start()
@@ -393,6 +404,263 @@ do
     check("Anti-launch off leaves bodies to the game", w.held == held)
 end
 
+-- Headshots kill (7.5.6: "shooting their head a bunch doesn't kill them") ---------------------------------------------
+local PUT = {
+    {"standing", function() end},
+    {"running off hurt", function(a, t) a.Pn.start_panic(t, {zone="chest", cls="gun", raw=20, bone=CHEST}) end},
+    {"holding their head", function(a, t) a.W.start_head(t, HEAD, "shot") end},
+    {"rocked", function(a, t) a.F.start_rocked(t, false) end},
+    {"concussed", function(a, t) a.W.start_daze(t, "fist") end},
+    {"knocked down in a fight", function(a, t, w) t.punches, t.last_punch, w.rag = 3, a.S.now, w.t+60 end},
+    {"out cold", function(a, t) a.W.start_ko(t, "fist", "test") end},
+    {"shot down", function(a, t) a.W.start_downed(t, "crit") end},
+    {"shot in the leg", function(a, t) a.W.start_downed(t, "leg") end},
+}
+local function shoot(put, options, bone, damage, shots, gap)
+    local a, w = start(options)
+    w.weapon = PISTOL
+    w.run(0.6)
+    put(a, w.person(), w)
+    w.run(0.8)
+    local n = 0
+    while n < shots and w.hp > 0 and w.person() do
+        n += 1
+        w.hit(bone, damage)
+        w.run(gap)
+    end
+    w.run(1.5)
+    return w.hp <= 0, n, a, w
+end
+do
+    for _, p in PUT do
+        local alive, worst = 0, 0
+        for i = 1, 16 do
+            local dead, n = shoot(p[2], {head_instant=0}, HEAD, if i%2 == 0 then 4 else 40, 3, 0.45)
+            if not dead then alive += 1 end
+            worst = math.max(worst, n)
+        end
+        check(string.format("Three headshots kill anyone, however little damage they do: %s (%d at most)", p[1], worst), alive == 0)
+    end
+    local lived, dead = 0, 0
+    for _ = 1, 20 do
+        if not shoot(PUT[1][2], {head_instant=0, pi_head=0.5}, HEAD, 40, 1, 0.5) then lived += 1 end
+        if shoot(PUT[1][2], {head_max=1, head_instant=0}, HEAD, 4, 1, 0.5) then dead += 1 end
+    end
+    check(string.format("The first one still leaves them holding their head (%d of 20)", lived), lived == 20)
+    check("Headshots to kill at 1: the first kills", dead == 20)
+    lived = 0
+    for _ = 1, 20 do if not shoot(PUT[1][2], {head_max=10, head_instant=0}, HEAD, 4, 2, 0.5) then lived += 1 end end
+    check(string.format("At 10 some live through two (%d of 20)", lived), lived >= 4)
+    lived, dead = 0, 0
+    for _ = 1, 20 do if shoot(PUT[1][2], {head_instant=0}, HEAD, 40, 3, 0.1) then dead += 1 end end
+    check("Shots right after each other count too", dead == 20)
+    for _ = 1, 20 do if not shoot(PUT[1][2], {head_instant=0}, HEAD, 20, 3, 0) then lived += 1 end end
+    check(string.format("One bullet that arrives in parts counts once (%d of 20 live)", lived), lived >= 18)
+    local _, _, a = shoot(PUT[1][2], {}, HEAD, 40, 1, 0.5)
+    check("The game's headshot damage is left alone", calls["PED::_SET_PED_HEADSHOT_DAMAGE_MULTIPLIER"] == nil and a.cfg.head_mult == nil)
+end
+do
+    for _, p in {PUT[6], PUT[7], PUT[8]} do
+        local alive, most = 0, 0
+        for _ = 1, 12 do
+            local dead, n = shoot(p[2], {downed_finish=0.1}, CHEST, 20, 14, 0.4)
+            if not dead then alive += 1 end
+            most = math.max(most, n)
+        end
+        check(string.format("Shots to the body end it as well: %s (%d at most)", p[1], most), alive == 0)
+    end
+    local ODD = 0xF7B787D4 -- a face bone the mod doesn't know, from a player's log
+    local dead = 0
+    for _ = 1, 12 do if shoot(PUT[8][2], {head_instant=0, downed_finish=0}, ODD, 20, 3, 0.45) then dead += 1 end end
+    check("A headshot on someone lying down counts with an unknown bone too", dead == 12)
+    local a, w = start({head_instant=0, downed_finish=0})
+    w.weapon, w.elsewhere = PISTOL, ODD
+    w.run(0.6)
+    a.W.start_downed(w.person(), "crit")
+    w.run(0.8)
+    for _ = 1, 3 do w.hit(ODD, 20) w.run(0.45) end
+    check("But not away from the head", w.person() and w.person().hs == 0)
+end
+
+-- The last punch is the game's own knockout, with its yellow marker ------------------------------------------------
+local function knock(w, most)
+    local n = 0
+    while n < most do
+        local t = w.person()
+        if not t or t.state == "ko" or w.hp <= 0 then break end
+        if w.down() then w.run(0.3) else n += 1 punch(w, if n%3 == 0 then CHEST else HEAD, 18) end
+    end
+    w.run(0.5)
+    return n
+end
+do
+    local marked, counts = 0, {}
+    for _ = 1, 24 do
+        local a, w = start({sucker_chance=0, give_up=0})
+        w.fights, w.line = true, true
+        table.insert(counts, knock(w, 90))
+        local t = w.person()
+        if t and t.state == "ko" and w.gameKo and t.low then marked += 1 end
+    end
+    table.sort(counts)
+    check(string.format("A Standard fight takes about 18 punches (middle: %d)", counts[12]), counts[12] >= 13 and counts[12] <= 25)
+    check(string.format("And ends with the game's own knockout (%d of 24)", marked), marked == 24)
+end
+local function ripe(options)
+    local a, w = start(options)
+    w.fights = true
+    punch(w, HEAD, 18)
+    local t = w.person()
+    t.ko_frac, t.ko_slow = 0.99, false
+    return a, w, t
+end
+do
+    local a, w, t = ripe()
+    local real = a.T.real(t)
+    a.F.ripen(t, true)
+    check("One punch before it, their health sits right above the game's line", t.low and w.hp == math.floor(w.mx/3)+4)
+    check("What they really have left stays the same", a.T.real(t) == real and w.mx == t.owned_max)
+    check("And the game may knock them out again", w.flags[242] ~= true)
+    w.weapon = PISTOL
+    w.run(0.4)
+    check("Draw a gun and the hidden health is back at once", not t.low and a.T.real(t) == real and w.hp == t.owned_max-t.base_max-t.extra+real)
+    a, w, t = ripe()
+    a.F.ripen(t, true)
+    w.run(5)
+    check("Stop punching: it waits a while", t.low)
+    w.run(4)
+    check("Then it's back too", not t.low and w.hp > 100000)
+    a, w, t = ripe()
+    a.F.ripen(t, true)
+    real = a.T.real(t)
+    a.T.forget(t, true, "idle")
+    check("Let go like that, they keep what they really had", w.mx == 200 and w.hp == real)
+    a, w, t = ripe()
+    w.line = true
+    a.F.ripen(t, true)
+    punch(w, CHEST, 18)
+    check("The game's knockout is the mod's too", w.gameKo and t.state == "ko" and w.said("a knockout is the game's own now too"))
+    t.end_t = a.S.now
+    w.run(0.3)
+    check("They come round from both", t.state ~= "ko" and w.freed and not w.gameKo and not t.low and w.hp > 100000)
+end
+do
+    local a, w, t
+    for i = 1, 5 do
+        local first = a
+        a, w, t = ripe()
+        if first then a.T.line_ok, a.T.line_miss = first.T.line_ok, first.T.line_miss end
+        a.F.ripen(t, true)
+        if i < 5 then assert(t.low, "Tried") end
+        punch(w, HEAD, 18)
+        w.run(2.5)
+        assert(t.state == "ko", "Knocked out by the mod alone")
+    end
+    check("Where the game has no such line, the mod knocks out alone and stops trying", a.T.line_ok == false and not t.low)
+    a, w, t = ripe()
+    w.line = "kills"
+    a.F.ripen(t, true)
+    punch(w, HEAD, 18)
+    check("Where that punch kills, it's noticed the first time", w.hp == 0 and a.T.line_ok == false and w.said("a last punch kills here"))
+    local first = a
+    a, w, t = ripe()
+    a.T.line_ok = first.T.line_ok
+    w.line = "kills"
+    a.F.ripen(t, true)
+    punch(w, HEAD, 18)
+    w.run(3)
+    check("And nobody else dies of it", not t.low and w.hp > 100000 and t.state == "ko")
+    a, w, t = ripe()
+    a.F.ripen(t, true)
+    replies["PED::GET_PED_SOURCE_OF_DEATH"] = function() return "9999999999999999" end
+    w.hp = 0
+    w.run(0.5)
+    check("Unless someone else killed them", w.person() == nil and a.T.line_ok == nil)
+    a, w, t = ripe()
+    t.ko_frac = 0.85
+    w.gameKo = true
+    w.hit(HEAD, math.floor(w.hp*2/3))
+    check("Nearly out, the game's knockout blow stands", t.state == "ko" and w.gameKo and a.T.real(t) > 0)
+    a, w = start({ko_on=false})
+    w.fights = true
+    punch(w, HEAD, 18)
+    w.gameKo = true
+    w.hit(HEAD, math.floor(w.hp*2/3))
+    check("With Knockouts off it's a knockout too, not a death", w.person().state == "ko" and w.hp > 0)
+end
+
+-- Holds end the way they do in the game --------------------------------------------------------------------------------
+do
+    local function choke(put, damage)
+        local a, w = start()
+        w.fights = true
+        for _ = 1, 3 do punch(w, HEAD, 18) end
+        local t = w.person()
+        if put then put(a, t, w) w.run(0.3) end
+        w.hold = true
+        w.run(1.5)
+        local allowed = w.flags[242] ~= true and w.flags[272] ~= true and w.flags[209] ~= true
+        w.gameKo = true
+        if damage then w.hit(HEAD, math.floor(w.hp*2/3)) end
+        w.run(0.5)
+        w.hold = false
+        w.run(1)
+        return allowed and t.state == "ko" and w.gameKo and w.hp > 0, w
+    end
+    local ok, w = choke(nil, true)
+    check("Choke someone out in the middle of a fight and they're out", ok and w.said("knocked out in a hold"))
+    check("Also when they were rocked", (choke(PUT[4][2], true)))
+    check("Or concussed", (choke(PUT[5][2], true)))
+    check("Or when the game takes no health for it", (choke(nil, false)))
+end
+
+-- "Better fist fights: Off" is the game's own fight ----------------------------------------------------------------------
+do
+    local a, w = start({fight_on=false})
+    w.fights, w.line = true, true
+    local t = w.person()
+    check("Watched like everyone, with hidden health", w.hp == 100200 and w.mx == 100200)
+    punch(w, HEAD, 18)
+    check("The first punch takes it off", t.bare and w.mx == 200 and w.hp == 182 and t.buffer == 0)
+    for _ = 1, 5 do punch(w, HEAD, 18) end
+    check("Punches do what they do in the game, the mod only counts none", w.hp == 92 and t.ko_frac == 0 and t.state == "watch" and w.asks == 0)
+    check("Blood stays", t.face_hits >= 5)
+    w.weapon = PISTOL
+    w.run(0.4)
+    check("Draw a gun and it's back", not t.bare and w.mx == 100200 and w.hp == 100092)
+    w.weapon = HANDS
+    w.run(0.4)
+    punch(w, HEAD, 18)
+    punch(w, HEAD, 18)
+    check("The game knocks them out at its own line", w.gameKo and w.hp == 56 and t.state == "watch" and a.S.stats.kos == 0)
+    w.rag = w.t+20
+    w.run(12)
+    check("And they stay the game's while they're out", w.mx == 200 and t.bare and w.gameKo and not w.freed)
+    w.gameKo, w.rag = false, 0
+    w.run(1)
+    check("Back up, they're watched as before", not t.bare and w.hp == 100056)
+    a, w = start({fight_on=false})
+    t = w.person()
+    w.gameKo, w.rag = true, w.t+30
+    w.hit(HEAD, math.floor(w.hp*2/3))
+    check("One punch from the game is enough as well", t.bare and w.mx == 200 and w.hp == 66 and t.state == "watch" and w.gameKo)
+    a, w = start({fight_on=false})
+    t = w.person()
+    replies["ENTITY::SET_ENTITY_MAX_HEALTH"] = function() end
+    replies["PED::SET_PED_MAX_HEALTH"] = function() end
+    for _ = 1, 3 do punch(w, HEAD, 18) end
+    check("Someone whose maximum can't be changed stays with the mod", w.person() == t and not t.bare and w.mx == 100200 and w.hp > 100000)
+end
+do
+    local a, w = start(nil, nil)
+    a.T.forget(w.person(), true, "idle")
+    w.gameKo, w.rag, w.hp = true, w.t+60, 66
+    a.S.reject[w.o] = nil
+    a.T.track(w.o, true)
+    local t = w.person()
+    check("Someone the game already knocked out gets no hidden health", t and t.bare and w.mx == 200 and w.hp == 66)
+end
+
 -- Old standards move along, choices stay ------------------------------------------------------------------------------
 do
     local a = start()
@@ -412,5 +680,35 @@ do
     check("And keeps the player's own values", old.cfg.gun_damage == 0.4)
     local new = start(nil, {cfg_version=10, cfg=file(1)})
     check("Once: the same values chosen in 7.5.6 stay", new.cfg.hit_flinch_chance == 0.6 and new.cfg.sucker_chance == 0.3)
+end
+do -- 7.5.7: a Standard knockout takes 12 to 20 punches, it was 22 to 34 with every preset
+    local a = start()
+    local function file(rev, slump, lo, hi)
+        local parts, n = {"head_mult=0.05", "head_mult_on=true"}, 2
+        for k, v in a.DEFAULTS do
+            if k ~= "head_max" then
+                n += 1
+                if k == "slump_s" then v = slump elseif k == "ko_fist_min" then v = lo elseif k == "ko_fist_max" then v = hi end
+                table.insert(parts, k.."="..tostring(v))
+            end
+        end
+        table.insert(parts, "_r="..rev)
+        return table.concat(parts, ";")..";_n="..n+1
+    end
+    local function fists(...)
+        local b = start(nil, {cfg_version=10, cfg=file(...)})
+        return b.cfg.ko_fist_min.."-"..b.cfg.ko_fist_max, b
+    end
+    local got, b = fists(1, 40, 22, 34)
+    check("Standard fights get shorter: "..got, got == "12-20" and b.cfg.head_max == 3 and not string.find(data.cfg, "head_mult", 1, true))
+    check("Brutal ones stay long", (fists(1, 75, 22, 34)) == "22-34")
+    check("Cinematic and Realistic get their own", (fists(1, 45, 22, 34)) == "16-26" and (fists(1, 20, 22, 34)) == "8-14")
+    check("A player's own number stays", (fists(1, 40, 22, 60)) == "22-60" and (fists(1, 40, 30, 34)) == "30-34")
+    check("And so does 22 to 34 chosen from now on", (fists(2, 40, 22, 34)) == "22-34")
+    for i, p in a.PRESETS do
+        a.M.load_preset(i)
+        got = a.cfg.ko_fist_min.."-"..a.cfg.ko_fist_max
+        check(p.name.." fights: "..got, got == ({"8-14", "16-26", "22-34"})[i])
+    end
 end
 print(passed, "reaction checks passed")

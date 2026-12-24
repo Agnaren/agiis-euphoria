@@ -120,6 +120,8 @@ local function start(options)
     local a=boot()
     callbacks["agiis_euphoria.detector.v1"]({installed=true,loaded=true,venues=detectorRows})
     a.cfg.tough_on,a.cfg.guard_on,a.cfg.sucker_chance=false,false,0
+    a.standard={a.cfg.ko_fist_min,a.cfg.ko_fist_max}
+    a.cfg.ko_fist_min,a.cfg.ko_fist_max=22,34 -- Brutal: the long version
     tick(2)
     local t=a.S.tracked[opponent]
     if not p.ring then assert(t and t.buffer==100000 and p.hp==initial_hp+100000,"NPC setup") end
@@ -160,13 +162,17 @@ do
     local limit=t.mount.limit
     check("Four punches no longer finish a mount",t.mount.hits==4 and a.S.stats.kos==0 and not p.holds)
     check("One threshold from 15 through 40 is chosen per mount",limit>=15 and limit<=40 and limit%1==0)
-    mountedHits(p,limit-5)
-    check("The target remains unchanged until the last hit",t.mount.hits==limit-1 and t.mount.limit==limit
+    mountedHits(p,limit-6)
+    check("The target remains unchanged until the last hit but one",t.mount.hits==limit-2 and t.mount.limit==limit
         and a.S.stats.kos==0 and a.S.stats.kills==0 and p.hp>100000)
+    local real=a.T.real(t)
+    mountedHits(p,1)
+    check("One punch before the end they are at the game's own line, so it can knock them out",t.mount.hits==limit-1
+        and t.low and p.hp==math.floor(p.mx/3)+4 and math.abs(real-a.T.real(t))<=12 and a.S.stats.kos==0)
     mountedHits(p,1)
     check("Completed attack produces a single lasting fist knockout",
         not t.mount and t.mount_ko and t.state=="ko" and t.ko_cause=="fist" and not t.ko_dies
-        and a.S.stats.kos==1 and a.S.stats.kills==0 and t.face_hits==limit and p.hp>100000)
+        and a.S.stats.kos==1 and a.S.stats.kills==0 and t.face_hits==limit and p.hp>30000 and a.T.real(t)>0)
     p.target,p.seat,p.paired,p.grounded=nil,1.2,false,false
     local holds=p.holds
     tick(6)
@@ -184,14 +190,14 @@ end
 for _,limit in {15,40} do
     local a,p,t=start({hp=1,weapon=0})
     a.cfg.mount_fatal=0
-    a.F.MOUNT_MIN,a.F.MOUNT_MAX=limit,limit
+    a.F.mount_limit=function() return limit end
     mountedHits(p,limit-1)
-    check("No early finish at "..(limit-1).." contacts even at one HP",p.hp==100001 and t.mount.limit==limit
+    check("No early finish at "..(limit-1).." contacts even at one HP",a.T.real(t)==1 and t.mount.limit==limit
         and t.mount.hits==limit-1 and not t.mount_ko and a.S.stats.kos==0)
     mountedHits(p,1)
-    check("Hit "..limit.." resolves the finisher without healing",t.mount_ko and p.hp==100001 and a.S.stats.kos==1)
+    check("Hit "..limit.." resolves the finisher without healing",t.mount_ko and a.T.real(t)==1 and a.S.stats.kos==1)
     tick(12)
-    hit(p,66755)
+    hit(p,math.max(20,p.hp-math.floor(p.mx/3))) -- the game's cut to a third again
     check("Late paired damage after "..limit.." hits cannot reroll the finish",a.S.stats.kos==1 and a.S.stats.kills==0 and t.state=="ko")
 end
 do

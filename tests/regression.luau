@@ -35,7 +35,7 @@ local h = string.rep("x", 16)
 replies["ENTITY::GET_ENTITY_COORDS"] = function() return 0,0,1 end
 check("VISE callback registration", callbacks.tick and callbacks.unload and callbacks.hud and callbacks.menu)
 check("Save tab works without the UI kit", M.save_tab > 0 and M.specs[M.save_tab] ~= nil)
-local t = {handle=h, rag_until=0, free_until=-1, sn_cap=-1, base_max=200, owned_max=200, extra=0, buffer=0, limp=0, wounds=0}
+local t = {handle=h, rag_until=0, free_until=-1, sn_cap=-1, base_max=200, owned_max=200, extra=0, buffer=0, limp=0, wounds=0, hs=0, hs_t=-9, gs=0}
 S.tracked[h], S.count, S.now = t, 1, 20
 check("Rejected ragdoll can retry", not N.ragdoll(h, 1, 100, 12000) and t.rag_until == 0)
 replies["PED::_REQUEST_RAGDOLL_FOR_PED"] = function() return true end

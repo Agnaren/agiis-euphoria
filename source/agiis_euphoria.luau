@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.5.6 for GTA VI 1.0.2.1 under VISE
+-- Agii's Euphoria v7.5.7 for GTA VI 1.0.2.1 under VISE
 -- Install scripts/ and plugins/ together. The VISE detector is plugins/AgiisCompatibility.asi.
 -- Made by Agnar, with some help from Claude.
 --
@@ -20,8 +20,8 @@
 --   Blood:  wounds bleed, drip on the ground as people move, and people bleed out.
 --   Cars:   what happens to someone you hit depends on how fast you were going.
 --
--- v7.5.6: down means down, the game's critical hits no longer take over, wounded people stay hurt, fist
---         fights last, bodies stay put, and the mod rests in missions. CHANGELOG.md has every version.
+-- v7.5.7: headshots kill (the third at the latest), the last punch is the game's own knockout with its
+--         yellow hit marker, and Better fist fights: Off is really off. CHANGELOG.md has every version.
 --
 -- Keys:   F1 opens the menu (change it on the menu's first tab). In the menu: arrows move, Enter
 --         picks, Left/Right change a value, Q / E change tab, Space shows more info on rows that
@@ -33,7 +33,7 @@
 -- rate some frames get no menu: tick_hz = 240 fixes it.
 
 local TAG = "agiis_euphoria: "
-local LIB_VERSION = "7.5.6"
+local LIB_VERSION = "7.5.7"
 local VERSION = LIB_VERSION
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
@@ -270,8 +270,7 @@ local DEFAULTS = {
 	head_min_s = 6.0,
 	head_max_s = 15.0,
 	head_stumble = true,
-	head_mult_on = true, -- experimental: the game's huge headshot damage cut down (bursts get through less)
-	head_mult = 0.05,
+	head_max = 3, -- nobody lives through more shots to the head than this
 	revive_on = true, -- experimental: killed outright by your shot a moment ago: may live on after all
 	head_reflex = 0.6, -- a head hit: the hands snap to the head, the legs jerk (also on the dying and the dead)
 	reflex_force = 1.0,
@@ -379,8 +378,8 @@ local DEFAULTS = {
 	aftermath = 0.65, -- after a beating: stagger off, lie there groaning, call for help, limp off
 	ko_on = true,
 	fist_ko = true, -- a beating with fists knocks out instead of killing
-	ko_fist_min = 22, -- head punches it takes to knock someone out (long fights)
-	ko_fist_max = 34,
+	ko_fist_min = 12, -- head punches it takes to knock someone out (Brutal: 22 to 34)
+	ko_fist_max = 20,
 	ko_bat_min = 5, -- head hits with a bat
 	ko_bat_max = 12,
 	ko_body = 0.15, -- a body punch counts as this much of a head punch
@@ -548,16 +547,18 @@ OLD_DEFAULTS.seizure_chance = { 0.6, 0.5 }
 OLD_DEFAULTS.trail_max = { 60, 90 } -- v7.0 (lag where people bled)
 -- Standards v7.5.6 changed. A setting still on the old one takes the new one, once: _r in the stored
 -- text says how many of these changes it has seen. Also for named saves.
-local REV = 1
+local REV = 2
 local RENEWED = {
 	hit_flinch_chance = { 0.6 }, sucker_chance = { 0.3 }, give_up = { 0.5 }, drip_hits = { 14 }, drip_max = { 6, 12 },
 	trail_max = { 10 },
 }
+-- v7.5.7: how many punches a knockout takes now, by the preset the settings come from (slump_s tells which)
+local FISTS = { [20] = { 8, 14 }, [45] = { 16, 26 }, [75] = { 22, 34 } }
 -- settings older versions left in the file
 local STALE_KEYS = { "corpse_slide", "stagger_force", "stagger_gap_s", "stagger_pulse_ms", "stumble_chance",
 	"stumble_max_s", "stumble_min_s", "head_survive_chance", "headshot_instant", "headshot_mult", "downed_native",
 	"ko_native", "brain_min_s", "brain_max_s", "brain_death_chance", "panic_radius", "panic_max", "panic_scream",
-	"game_menu" }
+	"game_menu", "head_mult_on", "head_mult" }
 -- never changed by presets, defaults or slots
 local KEEP_KEYS = { enabled = true, menu_vk = true, menu_draw = true, menu_pictures = true, kill_anyone = true,
 	kill_allies = true, guns_anywhere = true, pad_open = true, vise_menu = true, vw_desc = true,
@@ -692,9 +693,15 @@ function Store.decode(raw: any, preset: boolean?)
 	return values, if seen._n then tonumber(seen._n) == total - 1 else total >= 268, tonumber(seen._r) or 0
 end
 
-local function renew(values: { [string]: any }, rev: number?): number
+local function renew(values: { [string]: any }, rev: number?, in_use: boolean?): number
 	local n = 0
-	for k, olds in if (rev or 0) < REV then RENEWED else {} do
+	-- it was 22 to 34 with every preset; named saves keep what they were saved with
+	if in_use and (rev or 0) < 2 and same_value(values.ko_fist_min, 22) and same_value(values.ko_fist_max, 34) then
+		local to = FISTS[values.slump_s] or { DEFAULTS.ko_fist_min, DEFAULTS.ko_fist_max }
+		values.ko_fist_min, values.ko_fist_max = to[1], to[2]
+		n += if to[1] == 22 then 0 else 2
+	end
+	for k, olds in if (rev or 0) < 1 then RENEWED else {} do
 		for _, old in olds do
 			if same_value(values[k], old) then
 				values[k] = DEFAULTS[k]
@@ -833,7 +840,7 @@ if upgraded and not Store.blocked then
 	cfg.enabled = true
 end
 
-local renewed = if Store.blocked then 0 else renew(cfg, seen_rev)
+local renewed = if Store.blocked then 0 else renew(cfg, seen_rev, true)
 if renewed > 0 then
 	log(string.format("settings: %d still on an old standard moved to the new one", renewed))
 end
@@ -987,7 +994,7 @@ local PRESETS = {
 			beg_chance = 0.3, reach_chance = 0.5, crawl_chance = 0.5, look_hand_chance = 0.5, panic_chance = 0.35,
 			shock_chance = 0.2, rocked_chance = 0.05, buckle_chance = 0.4, sound_gap_s = 3.5,
 			fall_hurt_m = 2.5, fall_severe_m = 5.0, fall_ko_m = 8.0, fall_deadly_m = 18.0, fall_break = 0.8,
-			fall_relapse = 0.3, slump_s = 20.0, sn_kill = 1.0, hurt_s = 60.0,
+			fall_relapse = 0.3, slump_s = 20.0, sn_kill = 1.0, hurt_s = 60.0, head_max = 2, ko_fist_min = 8, ko_fist_max = 14,
 			pi_body = 1.4, sm_body = 1.3, ri_body = 1.9, sg_body = 2.2, sn_body = 3.0, ot_body = 1.7,
 		},
 	},
@@ -1002,7 +1009,7 @@ local PRESETS = {
 			seizure_chance = 0.7, panic_chance = 0.3, shock_chance = 0.3, w_charge = 1.5, rocked_chance = 0.15,
 			ko_delay = 0.45, grab_chance = 0.6, buckle_chance = 0.6, crawl_chance = 0.6, sound_gap_s = 3.0,
 			fall_hurt_m = 4.0, fall_severe_m = 8.0, fall_ko_m = 13.0, fall_deadly_m = 30.0, fall_break = 0.6,
-			fall_stay_down = 0.2, slump_s = 45.0, sn_wall = 0.9,
+			fall_stay_down = 0.2, slump_s = 45.0, sn_wall = 0.9, ko_fist_min = 16, ko_fist_max = 26,
 		},
 	},
 	{
@@ -1020,7 +1027,7 @@ local PRESETS = {
 			daze_fall = 0.5, car_seizure = 0.5, panic_chance = 0.35, shock_chance = 0.4, head_reflex = 0.7,
 			bleed_speed = 0.5, blood_amount = 1.25, drip_for = 120.0, drip_max = 60, trail_max = 30, pool_limit = 6, sound_gap_s = 1.5,
 			fall_ko_m = 9.0, fall_deadly_m = 22.0, fall_break = 0.85, fall_stay_down = 0.5, fall_relapse = 0.55,
-			slump_s = 75.0, lean_min_s = 3.0, lean_max_s = 6.5, sn_wall = 0.85,
+			slump_s = 75.0, lean_min_s = 3.0, lean_max_s = 6.5, sn_wall = 0.85, ko_fist_min = 22, ko_fist_max = 34,
 		},
 	},
 }
@@ -2130,7 +2137,7 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 			or T.health_changed(t, hp, mx)
 		if not external and t.owned_max > t.base_max then
 			-- Never subtract a stale buffer or use a cached HP reading.
-			local installed = t.owned_max - t.base_max - t.extra
+			local installed = if t.low then t.buffer else t.owned_max - t.base_max - t.extra
 			-- A buffered NPC can be released between a hit and its reaction.
 			-- Never turn an ambiguous subtraction into a forced one-HP write.
 			local target = math.min(t.base_max, if hp > installed then hp - installed else hp)
@@ -2166,9 +2173,6 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 	if t.rag_lock and not replaced and reason ~= "gone" then F.unlock(t) end
 	if t.clasp and not replaced and reason ~= "gone" then W.unclasp(t) end
 	if alive and not replaced then
-		if t.hmult then
-			call("PED::_SET_PED_HEADSHOT_DAMAGE_MULTIPLIER", "h,f32->", h, 1.0)
-		end
 		if t.gmod then Wp.set_mod(h, 1.0) end
 		if t.flags or t.brave_on then T.flags_off(t) end
 		if t.unprot then Rl.restore(t) end
@@ -2348,11 +2352,6 @@ function T.track(h: string, first: boolean?)
 	end
 	-- fresh damage records, so the first hit we read is really new
 	if late == 0 then call("ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY", "h->", h) end
-	-- the game's headshot damage is about 500 times a body shot's: cut down, a burst of headshots
-	-- doesn't go through the hidden health (experimental: the native's name is a guess)
-	local hmult = cfg.head_mult_on and cfg.head_survive and call("PED::_SET_PED_HEADSHOT_DAMAGE_MULTIPLIER",
-		"h,f32->", h, math.clamp(cfg.head_mult, 0.01, 1.0))
-	local gmod = Wp.guard(h)
 	local ftype = F.pick_type()
 	local ty = F.TYPES[ftype] or F.TYPES.normal
 
@@ -2464,7 +2463,9 @@ function T.track(h: string, first: boolean?)
 		car_lethal = false,
 		after = "", -- what a dazed person does after
 		-- v6: wounds, panic and shock, fights
-		hmult = hmult == true, -- the headshot damage cut is on
+		hs = 0, -- your shots to the head (and neck), and when the last one landed
+		hs_t = -9,
+		gs = 0, -- your shots to the body while they were down
 		wounds = 0, -- bullet and knife wounds (each one makes it worse)
 		limp = 0, -- how badly they limp, kept after every release
 		slow_w = 1.0, -- move speed the wounds leave
@@ -2494,7 +2495,7 @@ function T.track(h: string, first: boolean?)
 		by_player = false, -- you hurt them: their death counts as your kill
 		head_kill = false, -- the deadly wound was in the head
 		reflex_t = -99, -- world time of the last head reflex
-		gmod = gmod, -- the experimental per-gun damage test is on them
+		gmod = false, -- the experimental per-gun damage test is on them
 		trail_n = 0, -- blood drops left while moving
 		next_trail = 0,
 		crawl = false, -- crawling away (experimental)
@@ -2552,14 +2553,19 @@ function T.track(h: string, first: boolean?)
 	S.reject[h] = nil
 	S.tracked[h] = t
 	S.count += 1
-	if cfg.guard_on then T.flag_on(t, "crit") end
+	if cfg.guard_on then
+		T.flag_on(t, "crit")
+		if not T.flag_ok.crit then Wp.guard(h) end -- the older way, where that switch doesn't hold
+	end
 	if cfg.kill_anyone then
 		local okr, errr = pcall(Rl.unprotect, t, t.last_hp, true)
 		if not okr then
 			log_once("unprotect", "kill anyone failed: " .. tostring(errr))
 		end
 	end
-	if t.buf_want > 0 then
+	if F.game_out(t) then
+		t.bare, t.own_t = true, S.now -- the game has them out cold already: no hidden health until they're up
+	elseif t.buf_want > 0 then
 		T.apply_buffer(t)
 	end
 	if late > 0 and S.tracked[h] == t then t.last_hp += late end
@@ -2589,15 +2595,6 @@ end
 
 function T.real_max(t: { [string]: any }): number
 	return t.base_max + t.extra
-end
-
--- Does the headshot damage cut work? Logged once: a headshot still this big means no.
-function T.check_mult(raw: number)
-	if raw >= K.HEADSHOT_RAW then
-		log_once("hmult_no", string.format("headshot damage cut: no effect here (headshot damage %d)", raw))
-	elseif raw >= 500 then
-		log_once("hmult_yes", string.format("headshot damage cut: works (headshot damage %d)", raw))
-	end
 end
 
 -- Revive catch (experimental): someone the game killed outright with your shot a moment ago (a
@@ -2646,13 +2643,16 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 	local head = okh and by_head == true
 	local wm = Wp.mult(S.gun)
 	local sn = cfg.sn_on and S.gun == 5 -- a sniper: Headshot kills decides (the heavy .50 always kills)
+	-- which shot to the head it was; one the mod saw them live through already isn't rolled again
+	local seen = t ~= nil and t.hs > 0 and S.now - t.hs_t < 1.5
+	local hs = (if t then t.hs else 0) + (if head and not seen then 1 else 0)
 	if head and sn then
 		if S.weapon == W.SN_HEAVY or chance(cfg.sn_kill) then
 			return no("a sniper headshot")
 		end
 	elseif head then
-		if not cfg.head_survive or chance(Wp.head_kills(wm)) then
-			return no("a deadly headshot (Instant death, the gun's Headshot)")
+		if not cfg.head_survive or (not seen and W.head_ends(hs, wm, t ~= nil and T.on_ground(t))) then
+			return no("a deadly headshot (Instant death, the gun's Headshot, Headshots to kill)")
 		end
 	elseif not chance(cfg.survive_chance / math.max(0.5, wm.body)) then
 		return no("a deadly body shot (Survive)")
@@ -2704,6 +2704,7 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 	T.shot_dir(nt)
 	nt.heavy = true
 	nt.by_player = true
+	nt.hs, nt.hs_t = hs, S.now
 	S.stats.revived += 1
 	if head and sn then
 		W.start_ko(nt, "head", "sniper headshot: out cold", chance(0.6)) -- the rare one that lives
@@ -2732,11 +2733,15 @@ function T.classify(t: { [string]: any }, bone: number?, upright: boolean): (str
 	if z ~= nil then
 		return z, "bone"
 	end
-	if not upright then
-		return "body", "unknown bone, lying"
-	end
 	local h = t.handle
 	local okb, bx, by, bz = N.bone_pos(h, bone)
+	if not upright then
+		local okh, hx, hy, hz = N.bone_pos(h, K.HEAD_BONE)
+		if okb and okh and (bx - hx) ^ 2 + (by - hy) ^ 2 + (bz - hz) ^ 2 < 0.04 then
+			return "head", "unknown bone, at the head"
+		end
+		return "body", "unknown bone, lying"
+	end
 	local okp, px, py, pz = N.coords(h)
 	local hag = N.hag(h)
 	if not okb or not okp or hag == nil or math.abs(bx - px) > 1.2 or math.abs(by - py) > 1.2 then
@@ -2841,6 +2846,9 @@ end
 -- damage is given back in part. Returns the health after the change.
 function H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): number
 	if hit.takedown and not F.hard_blow(t, hit) then
+		if hit.crit then
+			T.sunk(t, hit.lost)
+		end
 		return hp
 	end
 	local lost = hit.lost or hit.raw
@@ -2883,9 +2891,13 @@ function H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): numb
 	if cls == "fist" then
 		want = math.min(want, F.punch_cap(t)) -- punches wear them down; the knockout is counted
 	end
+	hit.dmg = want
+	if t.low then
+		t.buffer = math.max(1, t.buffer - (lost - want)) -- at the game's line their health stays where it is
+		return hp
+	end
 	local new_hp = math.max(1, hp + (lost - want))
 	N.set_health(t.handle, new_hp)
-	hit.dmg = want
 	return new_hp
 end
 
@@ -3668,19 +3680,19 @@ M.MORE = {
 	drip_kind = "Small uses the game's small blood marks (experimental). If you don't see any drops, pick Pool: small pools instead.",
 	enabled = "Off releases tracked people. When switched back on, Euphoria skips those people until you move over 60 m apart. Ctrl+Shift+R also works outside the menu.",
 	fall_on = "New in v7.3. A fall hurts, the higher the worse: broken bones, crying on the ground until they pass out, or out cold at once. Nobody dies on impact; some wake up screaming and die slowly. Water is safe.",
-	fight_on = "Fist fights last longer and every punch gets a reaction: heads snap back, people stagger, get rocked, fall, cough blood, give up or come back for more.",
-	fist_ko = "Ordinary punches can knock someone out instead of killing them. A mounted finish has its own fatal chance. Set Mounted fatal chance to 0% to keep those finishes nonfatal too.",
-	ground_fight = "Once you are on top, keep using the attack button. Each opponent takes 15 to 40 connected punches. At the limit they stay down, even if you move away. While you hold someone, nothing pulls you apart until the knockout. Fight Club controls its own bouts.",
+	fight_on = "Fist fights last longer and every punch gets a reaction: heads snap back, people stagger, get rocked, fall, cough blood, give up or come back for more. Holds end the way they do in the game: choke someone out and they're out.\n**Off:** the game's own fights. Punches, holds and knockouts work as they do without the mod; it only adds the blood.",
+	fist_ko = "Ordinary punches can knock someone out instead of killing them. The last one is the game's own knockout, so the game counts it as one (the yellow hit marker). A mounted finish has its own fatal chance: set it to 0% to keep those nonfatal too.",
+	ground_fight = "Once you are on top, keep using the attack button. Each opponent takes about as many connected punches as a knockout does (Punches min and max). At the limit they stay down, even if you move away. While you hold someone, nothing pulls you apart until the knockout. Fight Club controls its own bouts.",
 	guard_on = "The game calls some hits critical: whatever health is left, they cut it to a third, and its headshots kill on the spot. Your settings don't count then and no wound gets to play out. With this on, the mod switches that off for the people it watches, and the game's one-punch knockouts too once you're in a fist fight. When someone is let go, it goes back. The line below says if it works here.",
 	guns_anywhere = "Experimental. Some places, like nightclubs, put your weapons away and won't let you pick one. With this on, the mod switches the game's weapon choice back on whenever the game switches it off, and writes that into vise.log. Some places also stop guns deeper inside the game, where a script can't reach: there this does nothing.",
 	guns_on = "Each kind of gun hits in its own way: a pistol is weaker, a sniper rifle much stronger. The sliders below change headshots, body damage, knockdowns and bleeding per gun. 100% is the mod's normal.",
-	head_instant = "The chance a headshot kills on the spot. The gun in your hand changes it: a sniper's Headshot slider at 250% makes it 2.5 times as likely, a pistol at 80% a bit less.",
-	head_mult_on = "Experimental. Lowers the game's own headshot damage so a burst of bullets doesn't always kill before the mod can react. Leave it off if headshots already behave the way you like.",
+	head_instant = "The chance the first headshot kills on the spot. The gun in your hand changes it: a sniper's Headshot slider at 250% makes it 2.5 times as likely, a pistol at 80% a bit less. Every headshot after that is much more likely to kill: see Headshots to kill. Someone lying on the ground or out cold mostly dies of the first.",
+	head_max = "Some live through the first headshot, few through the second, and this one always kills. It counts for each person and doesn't start over when they get back up. At 1 every headshot kills.",
 	head_reflex = "When a bullet hits the head, the nerves still fire: the hands snap up to protect the head and the knees jerk up, once, then the body goes limp. It also happens on people who just died. 50% is about every other head hit.",
 	head_survive = "With this on, a headshot doesn't always kill. Some people live a while: they stand dazed holding their head, stumble off, seize or lie there crying. The Guns tab sets how deadly each gun's headshots are.",
 	kill_allies = "People in your group, like a partner who follows you, keep their protection unless this is on too. With it on, they can be hurt and die like anyone else.",
 	kill_anyone = "People the game protects can be hurt and die. Some protection can be seen and comes off right away. God mode can't be seen: when a hit of yours takes no health, it comes off then, and that hit counts. Turning this off gives living people their protection back. Be careful. A mission can fail if someone it needs dies.",
-	ko_fist_min = "A knockout takes between this many and Punches max head punches (body punches count a little). Fewer means short fights; more means long brawls.",
+	ko_fist_min = "A knockout takes between this many and Punches max head punches (body punches count a little). Fewer means short fights; more means long brawls. Standard is 12 to 20, Brutal 22 to 34.",
 	log_hits = "Writes each hit (body part, damage, what happened) into vise.log in the game folder. Turn it on when something looks wrong and send the log with your report.",
 	missions = "The mod gives people hidden health and long reactions. A mission that waits for someone to fall, or puts them in a scene, can get stuck on that. So it rests while a story mission runs, and comes back after it. 'Spare story people' only leaves the people the mission brought alone; a mission can still go wrong then. If the mod seems off, look at the Euphoria line above: it says when it is paused.",
 	menu_pause = "The world slows almost to a stop while the menu (or a box from it) is open, so nobody dies or runs off while you change things. It goes back to normal when you close it.",
@@ -4285,7 +4297,8 @@ local TABS: { { any } } = {
 	{ "Shots", {
 		Hd("Head"),
 		Tg("head_survive", "Head survivors", "Can people live through a headshot?\n**On:** some live, badly hurt.\n**Off:** headshots kill."),
-		Pc("head_instant", "Instant death", "How often a headshot kills on the spot.\n**Left:** most live.\n**Right:** most die at once."),
+		Pc("head_instant", "Instant death", "How often the first headshot kills on the spot.\n**Left:** most live.\n**Right:** most die at once."),
+		Sl("head_max", "Headshots to kill", 1, 10, 1, "%.0f", "Nobody lives through more shots to the head than this.\n**Left:** one kills.\n**Right:** up to 10."),
 		Pc("head_fatal_chance", "Dies later", "How often a headshot survivor dies later.\n**Left:** most make it.\n**Right:** most die in the end."),
 		Pc("head_reflex", "Head reflex", "Head hit: hands snap up, legs jerk, even on the dead.\n**Left:** never.\n**Right:** every hit."),
 		Sl("reflex_force", "Reflex strength", 20, 300, 10, "%.0f%%", "How hard that head reflex is.\n**Left:** a small twitch.\n**Right:** a violent jerk.", 100),
@@ -4296,7 +4309,6 @@ local TABS: { { any } } = {
 		Sec("head_min_s", "Hold on min", 1, 30, 0.5, "Shortest time a headshot survivor stays up.\n**Left:** drops sooner.\n**Right:** up longer."),
 		Sec("head_max_s", "Hold on max", 1, 30, 0.5, "Longest time a headshot survivor stays up.\n**Left:** drops sooner.\n**Right:** up longer."),
 		Tg("head_stumble", "Sway, stumble", "Headshot survivors on their feet sway and stumble.\n**On:** they stagger.\n**Off:** they stand firm."),
-		Tg("head_mult_on", "Headshot damage cut", "Experimental. Less head damage: bursts kill less.\n**On:** more live.\n**Off:** game damage."),
 		Tg("revive_on", "Revive catch", "Experimental. Some killed outright get back up.\n**On:** more live.\n**Off:** game deaths."),
 		Hd("Damage"),
 		Sl("gun_damage", "Body shot damage", 0, 100, 1, "%.0f%%", "Bullet damage to the body, every gun. Each gun's own is on the Guns tab.\n**Left:** more shots to kill.\n**Right:** more damage.", 100),
@@ -4435,7 +4447,7 @@ local TABS: { { any } } = {
 		Tg("rocked_on", "Rocked", "A big punch can leave them on jelly legs, staggering.\n**On:** wobbly.\n**Off:** never."),
 		Pc("rocked_chance", "Rocked chance", "How often a head punch rocks them.\n**Left:** rarely.\n**Right:** often."),
 		Pc("grab_chance", "Grab car or wall", "How often a rocked person grabs a car or wall to stay up.\n**Left:** never.\n**Right:** most do."),
-		Tg("ground_fight", "Ground fight", "With fist knockouts on, land 15 to 40 punches while on top. They stay down after you move away.\n**Off:** normal ground hits."),
+		Tg("ground_fight", "Ground fight", "With fist knockouts on, keep punching while on top, about as often as for a knockout. They stay down after you move away.\n**Off:** normal ground hits."),
 		Pc("mount_fatal", "Mounted fatal chance", "Chance a completed mounted finish kills instead of knocking them out. Rolled once per finish.\n**0%:** always a knockout."),
 		Pc("give_up", "Gives up", "How often a beaten fighter gives up: begs, backs off or limps away.\n**Left:** fights on.\n**Right:** quits early."),
 		Pc("round_two", "Round two", "How often someone who gave up comes back for more.\n**Left:** never.\n**Right:** often."),
@@ -4443,7 +4455,7 @@ local TABS: { { any } } = {
 		Pc("punch_disarm", "Punch disarms", "How often a punch knocks their weapon away.\n**Left:** never.\n**Right:** often."),
 		Pc("aftermath", "Aftermath", "After a beating: they stagger, lie there, call for help or limp off.\n**Left:** rarely.\n**Right:** always."),
 		Hd("Knockouts"),
-		Tg("ko_on", "Knockouts", "Enough hits to the head knock people out cold.\n**On:** knockouts.\n**Off:** none."),
+		Tg("ko_on", "Knockouts", "Enough hits to the head knock people out cold.\n**On:** knockouts.\n**Off:** only the game's own."),
 		Tg("fist_ko", "Fist knockouts", "Ordinary punches knock people out instead of killing them. Mounted finishes use Mounted fatal chance."),
 		Sl("ko_fist_min", "Punches min", 1, 60, 1, "%.0f", "Fewest punches to the head to knock someone out.\n**Left:** glass jaws.\n**Right:** takes a lot."),
 		Sl("ko_fist_max", "Punches max", 1, 60, 1, "%.0f", "Most punches to the head to knock someone out.\n**Left:** quick knockouts.\n**Right:** long fights."),

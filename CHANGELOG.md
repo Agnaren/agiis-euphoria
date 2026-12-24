@@ -1,5 +1,35 @@
 # Changelog
 
+## 7.5.7
+
+A player wrote that people couldn't be knocked out any more, and that shooting them in the head
+didn't kill them. Both were true, and both are fixed.
+
+#### Headshots kill
+
+- A mistake in 7.5.6 left some people alive after any number of headshots.
+- People can still live through the first one, holding their head. Few live through the second,
+  and the third always kills. It doesn't matter if they stand, run, lie on the ground or are out
+  cold.
+- New: **Shots > Headshots to kill** sets the most anyone can take, from 1 to 10. At 1, every
+  headshot kills.
+- Body shots on someone who is down add up too. Each one makes the end likelier.
+- **Headshot damage cut** is gone. It could make headshots do almost nothing.
+
+#### Knockouts are the game's own
+
+- The last punch of a fist fight is the game's own knockout now, with its yellow hit marker. They
+  still lock up, seize and come round the way you know.
+- Choking or throwing someone knocks them out again, also in the middle of a fight.
+- Fights are shorter on Standard: a knockout takes 12 to 20 punches to the head, it was 22 to 34.
+  Realistic takes 8 to 14 and Cinematic 16 to 26. Brutal keeps its 22 to 34. Hitting someone from
+  on top follows along. **Fights > Punches min** and **Punches max** change it.
+- Numbers you picked yourself stay, and so do your named saves.
+- **Better fist fights: Off** is really off now. Punches, holds and knockouts work as they do
+  without the mod, and Agii only adds the blood.
+
+Thanks to the player who wrote to us about it.
+
 ## 7.5.6
 
 **This is a huge fix.** People who didn't react, people who jumped straight back up, fist fights that
