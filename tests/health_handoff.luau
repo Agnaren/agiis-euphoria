@@ -13,12 +13,12 @@ local function check(label, ok)
 end
 
 local h, player = string.rep("a", 16), string.rep("p", 16)
-local function start(options)
+local function start(options, body)
     data, callbacks, calls, replies = {}, {}, {}, {}
     vise.native.available = function() return true end
     vise.input.is_down, vise.input.just_pressed = no, no
     local a = boot()
-    local p = {hp=200, mx=200, distance=1, exists=true, writes=0}
+    local p = {hp=if body then body[1] else 200, mx=if body then body[2] else 200, distance=1, exists=true, writes=0}
     a.cfg.tough_on = false
     a.cfg.fight_on = false
     a.cfg.guard_on = false
@@ -334,5 +334,51 @@ do
     runTicks(30)
     callbacks.unload()
     check("Disable cancels already queued writes, including unload",p.writes==0 and not a.T.cleanup[h])
+end
+
+-- Hidden health that stayed on someone (7.6): with it nobody could ever kill them
+do
+    for _,k in {{100180,100200,180,200},{100200,100200,200,200},{250150,250150,150,150},{30120,30200,120,200},{35,100200,35,200},
+        {100900,101000,900,1000}} do
+        local a,p,t = start(nil,{k[1],k[2]})
+        assert(t.base_max==k[4] and p.mx==t.buffer+k[4] and p.hp-t.buffer==k[3], k[1].." of "..k[2])
+        a.T.forget(t,true,"idle")
+        check(string.format("%d of %d was a leftover of ours: %d of %d again",k[1],k[2],k[3],k[4]),p.hp==k[3] and p.mx==k[4])
+    end
+    for _,k in {{5000,5000},{100000,100000},{1000000,1000000},{45000,50000},{102500,102500}} do
+        local a,p,t = start(nil,{k[1],k[2]})
+        a.T.forget(t,true,"idle")
+        check(string.format("%d of %d is another mod's, and stays",k[1],k[2]),p.hp==k[1] and p.mx==k[2] and t.buffer==0)
+    end
+end
+do
+    for _,k in {{100300,300,200},{200,200,200},{150,150,150},{1000000,1000000,200}} do
+        local a,p,t = start()
+        p.mx = k[1]
+        a.U.ped(t)
+        check(string.format("Another mod sets their maximum to %d: ours comes off (%d of %d)",k[1],k[3],k[2]),
+            not a.S.tracked[h] and p.mx==k[2] and p.hp==k[3])
+    end
+    local a,p,t = start()
+    p.mx,p.hp = 5000,5000
+    a.U.ped(t)
+    check("Both changed: theirs from now on",not a.S.tracked[h] and p.mx==5000 and p.hp==5000)
+    a,p,t = start()
+    p.mx,p.hp = 90000,90000
+    a.U.ped(t)
+    check("Also when theirs is nearly as high as ours",not a.S.tracked[h] and p.mx==90000 and p.hp==90000)
+    a,p,t = start()
+    p.hp = t.buffer-20 -- on the ground, and nothing of their own left
+    t.last_hp,p.mx = p.hp,100300
+    a.U.ped(t)
+    check("With nothing of their own left ours comes off too",not a.S.tracked[h] and p.mx==300 and p.hp==1)
+end
+do
+    local a,p,t = start()
+    a.S.player = h
+    callbacks.tick(0.1)
+    replies["PLAYER::PLAYER_PED_ID"] = function() return h end
+    runTicks(5)
+    check("Switch to someone the mod watched and you have your own health",not a.S.tracked[h] and p.mx==200 and p.hp==200)
 end
 print(passed,"handoff checks passed")

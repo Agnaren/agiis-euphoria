@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Loaded by scripts/agiis_euphoria.luau, never as a standalone script.
-local Reactions = { version = "7.5.7" }
+local Reactions = { version = "7.6.0" }
 
 -- No per-game state at module scope. A reload binds fresh state and helpers.
 function Reactions.install(ctx)
@@ -7,7 +7,7 @@ function Reactions.install(ctx)
 	local vector_ok = ctx.vector_ok
 	local K, S, C, cfg = ctx.K, ctx.S, ctx.C, ctx.cfg
 	local N, P, T, H, W, Fx, B, F, Car = ctx.N, ctx.P, ctx.T, ctx.H, ctx.W, ctx.Fx, ctx.B, ctx.F, ctx.Car
-	local U, Scan, Pn, M, Rx, Wp, Fl, Rl = ctx.U, ctx.Scan, ctx.Pn, ctx.M, ctx.Rx, ctx.Wp, ctx.Fl, ctx.Rl
+	local U, Scan, Pn, M, Rx, Wp, Fl, Rl, Nl = ctx.U, ctx.Scan, ctx.Pn, ctx.M, ctx.Rx, ctx.Wp, ctx.Fl, ctx.Rl, ctx.Nl
 	local BONE_ZONE, PACKS, WEAPON_CLASS, ZERO_HANDLE = ctx.BONE_ZONE, ctx.PACKS, ctx.WEAPON_CLASS, ctx.ZERO_HANDLE
 	local log, log_once, call, valid, to_i32 = ctx.log, ctx.log_once, ctx.call, ctx.valid, ctx.to_i32
 	local normalize, norm3, rotate, lerp = ctx.normalize, ctx.norm3, ctx.rotate, ctx.lerp
@@ -84,9 +84,9 @@ function Reactions.install(ctx)
 	T.line_ok = nil :: boolean? -- has the game made a knockout of a last punch?
 	T.line_miss = 0
 
-	function T.lower(t: { [string]: any }): boolean
+	function T.lower(t: { [string]: any }, rubber: boolean?): boolean
 		local h = t.handle
-		if t.low or T.line_ok == false or t.buffer < 1000 then
+		if t.low or (T.line_ok == false and not rubber) or t.buffer < 1000 then
 			return t.low == true
 		end
 		local hp = N.health(h)
@@ -724,7 +724,18 @@ function Reactions.install(ctx)
 			end
 			return false
 		end
-		if N.getting_up(t.handle) or S.now >= t.rag_until - 0.3 then
+		-- someone drags or carries them: the mod stays out of it, and their time stands still
+		local due = N.getting_up(t.handle) or S.now >= t.rag_until - 0.3
+		if due or S.now >= math.min(t.carry_next or 0, t.down_check or 0) then
+			t.carry_next = S.now + 0.3
+			t.carried = not N.is_ragdoll(t.handle) and N.flag("ENTITY::IS_ENTITY_ATTACHED", t.handle)
+		end
+		if t.carried then
+			t.end_t = math.max(t.end_t, S.now + 2)
+			t.down_check, t.down_miss = S.now + 0.5, 0
+			return true
+		end
+		if due then
 			W.hold_down(t, K.HOLD_MS)
 		elseif S.now >= (t.down_check or 0) then
 			if N.is_ragdoll(t.handle) then
@@ -855,10 +866,11 @@ function Reactions.install(ctx)
 	function W.recover(t: { [string]: any }, why: string)
 		local h = t.handle
 		local shot = t.wounds > 0 or t.head_kill == true or t.heavy == true
-		local head = t.head_kill == true or (shot and t.wound_tag ~= nil and BONE_ZONE[t.wound_tag] == "head")
+		local head = t.head_kill == true or ((shot or t.nl_head) and t.wound_tag ~= nil and BONE_ZONE[t.wound_tag] == "head")
 		F.come_round(t)
 		Fx.stop(t)
-		W.set_real(t, 0.35)
+		W.set_real(t, t.nl_real or 0.35)
+		t.nl_real = nil
 		T.release(t)
 		t.state = "watch"
 		t.kind = ""
@@ -1243,7 +1255,7 @@ function Reactions.install(ctx)
 		t.state = "ko"
 		t.kind = cause
 		t.ko_cause = cause
-		local strong = cause ~= "fist" and cause ~= "wounds"
+		local strong = cause ~= "fist" and cause ~= "wounds" and cause ~= "rubber"
 		-- a hard fall (knocked out from the front: backwards, the head hits the ground) is worse
 		local hard = t.hard_fall
 		t.hard_fall = false
@@ -1251,8 +1263,8 @@ function Reactions.install(ctx)
 		t.unko_until = nil -- if the game has them out cold too, good
 		t.ko_dies = dies == true or (cause == "bat" and chance(cfg.bat_ko_fatal))
 		t.live = not t.ko_dies
-		-- passing out from blood loss: no arms up, no seizure
-		local quiet = cause == "wounds"
+		-- passing out from blood loss, or from rubber bullets to the body: no arms up, no seizure
+		local quiet = cause == "wounds" or cause == "rubber"
 		t.ko_posture = not quiet and chance(cfg.posture_chance * (if strong then 1.2 else 0.8) * (if hard then 1.5 else 1.0))
 		t.ko_seize = not quiet and chance(cfg.seizure_chance * (if strong then 1.15 else 0.7) * (if hard then 1.4 else 1.0))
 		t.ko_frac, t.ko_slow = 0, nil
@@ -1304,6 +1316,8 @@ function Reactions.install(ctx)
 			Fl.woke(t)
 		elseif t.ko_cause == "wounds" then
 			W.recover(t, "came round, badly hurt")
+		elseif t.ko_cause == "rubber" then
+			W.recover(t, "came round, bruised all over")
 		elseif cfg.daze_on and (t.wake_daze or (cfg.wake_daze and not (beaten and chance(cfg.aftermath)))) then
 			W.start_daze(t, "wake")
 			S.last_event = if t.wake_daze then "woke up after a hard fall, concussed" else "woke up, concussed"
@@ -1342,6 +1356,10 @@ function Reactions.install(ctx)
 	-- Too weak to go on (wounds, blood loss): down on the ground or passed out. Wound deaths decides
 	-- who dies of it later; the others stop bleeding and live.
 	function W.give_out(t: { [string]: any }, why: string)
+		if t.wounds == 0 and t.nl_t ~= nil and t.bleed_fast + t.bleed_slow <= 0 then
+			Nl.down(t, "gut", t.wound_tag, rand_range(5, 12)) -- bruised, not wounded
+			return
+		end
 		local fatal = chance(cfg.wound_fatal)
 		if not fatal then
 			t.bleed_fast = 0
@@ -2542,7 +2560,7 @@ function Reactions.install(ctx)
 		end
 		-- too weak to go on
 		if cfg.wound_on and not t.live and (upright or st == "daze" or st == "stun") and real < realmax * cfg.wound_down_at
-			and not T.on_ground(t) then
+			and not T.on_ground(t) and not F.clinched(t) then
 			if not watching then
 				T.release(t)
 				t.state = "watch"
@@ -2632,7 +2650,7 @@ function Reactions.install(ctx)
 		if zone == "head" and firing and S.now - c.died_t < 1.5 then
 			Rx.maybe(c, true) -- the nerves still answer: the hands snap to the head
 		end
-		if c.hits > 10 or not cfg.blood_on or cls == "fist" then
+		if c.hits > 10 or not cfg.blood_on or cls == "fist" or (cls == "gun" and S.shot_nl ~= nil) then
 			return
 		end
 		local add = if cls == "blade" then 2 else 1
@@ -2819,8 +2837,8 @@ function Reactions.install(ctx)
 			return false
 		end
 		-- nearly out already, choked out or thrown in a hold: that's a knockout
-		if hit.cls == "fist" and (t.ko_frac >= 0.8 or F.held(t)
-			or N.flag("PED::IS_PED_BEING_STEALTH_KILLED", t.handle)) then
+		if F.held(t) or (hit.cls == "fist" and (t.ko_frac >= 0.8
+			or N.flag("PED::IS_PED_BEING_STEALTH_KILLED", t.handle))) then
 			return false
 		end
 		hit.takedown, hit.soft = false, true
@@ -2858,7 +2876,8 @@ function Reactions.install(ctx)
 	-- a knockout from behind or in a hold may be one of those.
 	function F.rules(t: { [string]: any })
 		t.rule_next = S.now + 0.3
-		local near = S.weapon_cls == "fist" and not S.in_vehicle and N.dist(t.handle) < (if t.near then 9 else 6)
+		local near = not S.in_vehicle and ((S.weapon_cls == "fist" and N.dist(t.handle) < (if t.near then 9 else 6))
+			or F.clinched(t))
 		if near == (t.near == true) then
 			return
 		end
@@ -3017,7 +3036,7 @@ function Reactions.install(ctx)
 		if F.game_out(t) then
 			call("PED::_REMOVE_KNOCKED_OUT_STATE", "h->", t.handle)
 		end
-		t.ko_look, t.game_ko, t.ko_slow = nil, nil, nil
+		t.ko_look, t.game_ko, t.ko_slow, t.nl_look, t.nl_low = nil, nil, nil, nil, nil
 		t.unko_until, t.unko_own = S.now + 3.0, true
 		T.raise(t)
 	end
@@ -3025,7 +3044,7 @@ function Reactions.install(ctx)
 	-- Punches stopped, a weapon in your hand, or the hold is over: the mod's rules again.
 	function F.settle(t: { [string]: any })
 		local armed = S.weapon_cls ~= "fist" or S.in_vehicle
-		if t.low and t.state ~= "ko" and (armed or T.line_ok == false or S.now - t.last_punch > 8) then
+		if t.low and not t.nl_low and t.state ~= "ko" and (armed or T.line_ok == false or S.now - t.last_punch > 8) then
 			T.raise(t)
 		elseif t.bare and S.now >= (t.bare_next or 0) and (armed or S.now - t.own_t > 8) and not F.held(t) then
 			t.bare_next = S.now + 0.5
@@ -3093,15 +3112,16 @@ function Reactions.install(ctx)
 		end
 	end
 
-	-- You have hold of them (the game's grapple, standing or on top). Nothing of the mod may throw them
-	-- off their feet then: it pushed you off and ended it.
+	-- You have hold of them, or they of you (the game's grapple, standing or on top, whatever is in your hand).
+	-- Nothing of the mod may throw them off their feet then: it pulled you apart and ended it.
 	function F.clinched(t: { [string]: any }): boolean
 		if not F.grabbing() then
 			return false
 		end
 		if S.now >= (t.clinch_next or 0) then
 			t.clinch_next = S.now + 0.15
-			t.clinch = N.dist(t.handle) < 2.2 and N.flag("PED::GET_PED_IS_BEING_GRAPPLED", t.handle)
+			t.clinch = N.dist(t.handle) < 2.2 and ((F.grab and N.flag("PED::GET_PED_IS_BEING_GRAPPLED", t.handle))
+				or (F.caught and N.flag("PED::GET_PED_IS_GRAPPLING", t.handle)))
 		end
 		if t.clinch then
 			t.held_t = S.now
@@ -3109,22 +3129,60 @@ function Reactions.install(ctx)
 		return t.clinch == true
 	end
 
-	-- do you have hold of anyone?
-	F.grab_next, F.grab = 0, false
+	-- do you have hold of anyone, or anyone of you?
+	F.grab_next, F.grab, F.caught = 0, false, false
 	function F.grabbing(): boolean
-		if S.player == nil or S.weapon_cls ~= "fist" or S.in_vehicle then
+		if S.player == nil or S.in_vehicle then
 			return false
 		end
 		if S.now >= F.grab_next then
 			F.grab_next = S.now + 0.1
 			F.grab = N.flag("PED::GET_PED_IS_GRAPPLING", S.player)
+			F.caught = N.flag("PED::GET_PED_IS_BEING_GRAPPLED", S.player)
 		end
-		return F.grab
+		return F.grab or F.caught
 	end
 
 	-- in your hold, or just thrown or let go
 	function F.held(t: { [string]: any }): boolean
 		return F.clinched(t) or S.now - (t.held_t or -9) < 1.5
+	end
+
+	-- While the hold lasts, what the mod had going with them waits. Someone who was to die still does.
+	function F.wait(t: { [string]: any }): boolean
+		local st = t.state
+		if st == "ko" or st == "downed" or st == "car" or not F.clinched(t) then
+			return false
+		end
+		if S.now >= (if st == "dying" then t.dying_end elseif (st == "head" or st == "daze") and t.fatal then t.end_t
+			else math.huge) then
+			W.collapse(t, 0, "died in a hold")
+		end
+		return true
+	end
+
+	-- Shot, stabbed or hit with a gun in a hold (a human shield, or someone who grabbed you): it hurts and it
+	-- bleeds, and you stay together. A shot to the head, or the end of their health, ends it.
+	function F.hold_hit(t: { [string]: any }, hit: { [string]: any }, hp: number)
+		log_once("hold_hit", "a hit in a hold: they stay on their feet until it ends")
+		B.on_hit(t, hit)
+		local blow = hit.cls == "blunt" or hit.cls == "fist"
+		if blow then
+			t.punches += 1
+			t.last_punch = S.now
+			F.ko_points(t, hit)
+			if cfg.ko_on and (t.ko_frac >= 1 or (hit.takedown and hit.crit)) then
+				t.let_go = true
+				W.start_ko(t, if hit.cls == "blunt" then "bat" else "fist", "knocked out in a hold")
+				return
+			end
+		end
+		if hit.takedown or hp - t.buffer <= 0 or (not blow and (hit.zone == "head" or hit.zone == "neck")) then
+			W.collapse(t, 0, "killed in a hold")
+			return
+		end
+		N.voice(t, "scream", 0.6)
+		S.last_event = "hit in a hold (" .. hit.zone .. ")"
 	end
 
 	-- a punch while you hold them: it hurts, bleeds and counts, and only the knockout itself ends it
@@ -4966,21 +5024,49 @@ function Reactions.install(ctx)
 	Rl.gun_log_t = -100
 	Rl.PROOFS = { { 1, "bullets" }, { 2, "fire" }, { 4, "explosions" }, { 8, "falls" }, { 16, "melee" } }
 
-	-- someone at your side (in your group)
+	-- someone at your side: your partner (the other one you can switch to), or anyone in your group
+	Rl.mate = nil :: string?
 	function Rl.ally(h: string): boolean
 		if S.player == nil then
 			return false
 		end
 		if S.now >= Rl.grp_t then
-			Rl.grp_t = S.now + 5
+			Rl.grp_t = S.now + 2
 			local ok, g = call("PED::GET_PED_GROUP_INDEX", "h->h", S.player)
 			Rl.grp = if ok and valid(g) then g else nil
+			Rl.mate = nil
+			local oka, active = call("PLAYER::_IS_SWITCH_PARTNER_ACTIVE", "->b")
+			if oka and active == true then
+				local okm, mate = call("PLAYER::_GET_PARTNER_PED", "->h")
+				Rl.mate = if okm and valid(mate) then mate else nil
+			end
 		end
-		if Rl.grp == nil then
+		if h == Rl.mate then
+			return true
+		elseif Rl.grp == nil then
 			return false
 		end
 		local ok, m = call("PED::IS_PED_GROUP_MEMBER", "h,h,b->b", h, Rl.grp, false)
 		return ok and m == true
+	end
+
+	-- Kill anyone and Allies too are both on, and it's them you aim at or fight
+	function Rl.fair(h: string): boolean
+		return cfg.kill_anyone and cfg.kill_allies
+			and (h == S.melee_target or (h == Scan.on_h and S.now - Scan.on_t < 0.3))
+	end
+
+	-- they joined you, or you only looked at them: let go of them
+	function Rl.leave(t: { [string]: any }): boolean
+		t.ally_next = S.now + 1
+		if Rl.fair(t.handle) then
+			t.fair_t = S.now
+		end
+		if t.by_player or S.now - (t.fair_t or -9) < 5 or not Rl.ally(t.handle) then
+			return false
+		end
+		T.forget(t, true, "idle")
+		return true
 	end
 
 	local function proof_mask(h: string): number?
@@ -5063,7 +5149,7 @@ function Reactions.install(ctx)
 	-- hits on protected people. A vest that took the hit isn't protection, and a blocked punch isn't
 	-- either (three in a row). The second result: the record alone says so, for a shot or a car.
 	function Rl.dud(t: { [string]: any }, hp: number): (boolean, boolean?)
-		if hp < t.last_hp or t.state == "car" or S.now < t.grace_until then
+		if hp < t.last_hp or t.state == "car" or S.now < t.grace_until or S.nl == "taser" then
 			t.rec_ok, t.duds, t.dud_t = false, 0, 0
 			return false
 		end
@@ -5236,6 +5322,387 @@ function Reactions.install(ctx)
 		end
 	end
 	-------------------------------------------------------------------------------------------------
+	-- Rubber bullets (v7.6). Six of the game's guns can be loaded with them. No wound, no blood, and nobody
+	-- dies of it: they flinch, lose their breath, buckle, drop the gun or run, and enough of them knock people
+	-- out. The stun gun makes no wound either: the game's own stun plays.
+	-------------------------------------------------------------------------------------------------
+	-- the game's non-lethal ammo: pistol, assault rifle, sniper rifle, shotgun
+	Nl.RUBBER = { [0xC2A7045A] = true, [0x30240037] = true, [0x8328416B] = true, [0x3DF292D0] = true }
+	Nl.TASER = { [0x4B741DB7] = true, [0xF591E1D5] = true } -- the stun gun
+	Nl.K = { 1, 0.8, 1.1, 1.6, 2, 1 } -- how hard each kind of gun hits (GUN_KEYS); a pistol's is 1
+	Nl.ZONE = { head = 2, neck = 2, arm = 0.5, leg = 0.5 } -- what a hit there counts; the body is 1
+	Nl.HEAD, Nl.BODY = "rubber bullet to the head: out cold", "knocked out by rubber bullets"
+	Nl.line_ok = nil :: boolean? -- has the game made a knockout of the last one?
+	Nl.line_miss = 0
+	Nl.MORE = {
+		rub_on = "New in v7.6. Six of the game's guns take rubber ammo: the Scorpio Nipper .38, Girardi ES9, Klose K17, Duke 556, Moreland 850 and Laird 350. The mod sees by itself when it's loaded, and In your hand above says so. No wound and no blood: enough hits put people out cold, and they wake up sore. Someone bleeding to death from real bullets still dies.",
+		rub_min = "Counted for a pistol, to the body. Arms and legs count half, the head double. A rifle hits a little harder, a shotgun or a sniper rifle a lot, and in a fast burst each bullet counts less. Ten seconds without a hit and they start to get over it.",
+		rub_max = "Everyone gets their own number between these two. Until then they flinch, lose their breath, buckle, drop their gun, run off or give up.",
+		rub_head = "The others drop, get up and stagger about dazed, holding their head. The next one to the head is likelier to put them out.",
+	}
+
+	-- What's in the gun in your hand? The game has two answers, and the first can be the gun's ordinary ammo
+	-- whatever is loaded, so rubber from either one counts.
+	function Nl.look(p: string, w: number, cls: string): string?
+		if cls ~= "gun" then
+			return nil
+		elseif Nl.TASER[w] then
+			return "taser"
+		end
+		local ok, a = call("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", p, w)
+		a = if ok and type(a) == "number" then a else 0
+		local b = 0
+		local okg, gun = call("WEAPON::GET_CURRENT_PED_WEAPON_ENTITY_INDEX", "h,i32->h", p, 0)
+		if okg and valid(gun) then
+			local okb, v = call("WEAPON::_GET_CURRENT_AMMO_TYPE_OF_WEAPON_OBJECT", "h->u32", gun)
+			b = if okb and type(v) == "number" then v else 0
+		end
+		local rubber = Nl.RUBBER[a] or Nl.RUBBER[b]
+		if cfg.log_hits and (a ~= Nl.a or b ~= Nl.b) then
+			Nl.a, Nl.b = a, b
+			local kind, okn, soft = if b ~= 0 then b else a, false, false
+			if kind ~= 0 then
+				okn, soft = call("WEAPON::_IS_DAMAGE_TYPE_NON_LETHAL", "u32->b", kind)
+			end
+			log(string.format("your ammo: 0x%08X, loaded 0x%08X%s, the game calls it non-lethal: %s", a, b,
+				if rubber then " (rubber)" else "", if okn then (if soft == true then "yes" else "no") else "?"))
+		end
+		if not rubber or not cfg.rub_on then
+			return nil
+		end
+		log_once("rubber", "non-lethal: rubber ammo in your gun; it hurts and knocks out, nobody dies of it")
+		return "rubber"
+	end
+
+	function Nl.gun_text(name: string): string
+		return if S.nl == "taser" then "stun gun" elseif S.nl == "rubber" then name .. ", rubber ammo" else name
+	end
+
+	-- was that last shot of yours one of these, just now?
+	function Nl.fresh(): boolean
+		return S.shot_nl == "rubber" and S.weapon_cls == "gun" and S.now - S.shot_t < 1.5
+	end
+
+	-- dying of real wounds already: rubber changes nothing about that
+	local function doomed(t: { [string]: any }): boolean
+		local st = t.state
+		return st == "dying" or (st == "rise" and t.kind == "dying") or (st == "ko" and t.ko_dies)
+			or (t.fatal and (st == "head" or st == "downed" or st == "daze"))
+	end
+
+	-- the part of their health they have left
+	local function part_left(t: { [string]: any }): number
+		return math.clamp(T.real(t) / math.max(1, T.real_max(t)), 0.12, 1)
+	end
+
+	-- out of what they were doing
+	local function stop(t: { [string]: any })
+		T.release(t)
+		t.state, t.phase = "watch", ""
+	end
+
+	-- Every hit counts towards the knockout, by where it landed and which gun it came from. The pellets of one
+	-- shot are one hit, and the bullets of a burst count less.
+	function Nl.count(t: { [string]: any }, hit: { [string]: any })
+		local gap = S.now - (t.nl_t or -99)
+		if t.nl_need == nil then
+			-- someone the game made much tougher than ordinary people takes more
+			t.nl_need = math.max(1, rand_int(cfg.rub_min, cfg.rub_max)) * (if t.base_max > 400 then math.min(10, t.base_max / 200) else 1)
+			t.nl_pts = 0
+		elseif gap > 10 then
+			t.nl_pts *= math.max(0, 1 - (gap - 10) / 30)
+		end
+		t.nl_t = S.now
+		hit.k = Nl.K[hit.gun or 6] or 1
+		hit.same = gap < 0.04
+		if not hit.same and t.state ~= "ko" then
+			t.nl_pts += hit.k * (Nl.ZONE[hit.zone] or 1) * math.clamp(gap / 0.15, 0.4, 1)
+		end
+	end
+
+	-- It takes a little health and never the last of it. Runs once for each of these hits (H.scale).
+	function Nl.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): number
+		if hit.cls == "taser" then
+			return hp
+		end
+		Nl.count(t, hit)
+		local lost = hit.lost or hit.raw
+		if hit.crit then
+			hit.own = true -- the game's own way out in one hit: it stands
+			T.sunk(t, lost)
+			return hp
+		end
+		local most = T.real_max(t)
+		local want = math.clamp(math.floor(hit.raw * 0.3 + 0.5), 1, math.max(1, math.floor(most * 0.08)))
+		want = math.max(0, math.min(want, hp + lost - t.buffer - math.floor(most * 0.12)))
+		hit.dmg = want
+		if t.low then
+			t.buffer = math.max(1, t.buffer - (lost - want)) -- at the game's line their health stays where it is
+			return hp
+		end
+		N.set_health(t.handle, hp + lost - want)
+		return hp + lost - want
+	end
+
+	-- Out cold, and they wake up. head: the way a blow to the head does it (arms up, a seizure).
+	function Nl.out(t: { [string]: any }, head: boolean, why: string)
+		t.nl_real = math.max(0.35, part_left(t))
+		local st = t.state
+		if st ~= "watch" and st ~= "daze" and st ~= "downed" then
+			stop(t)
+		end
+		if t.rag_lock then
+			F.unlock(t)
+		end
+		t.nl_pts, t.nl_need, t.nl_ko, t.nl_more = 0, nil, nil, 0
+		t.nl_head = t.nl_head or head
+		W.start_ko(t, if head then "head" else "rubber", why, false)
+	end
+
+	-- down for a few seconds: the breath knocked out of them, or a leg that gives way
+	function Nl.down(t: { [string]: any }, kind: string, bone: number?, s: number)
+		local part = part_left(t)
+		t.nl_real = math.max(0.35, part)
+		W.start_downed(t, kind, bone, false, false, s)
+		W.set_real(t, part) -- only bruised: their health stays what it was
+	end
+
+	-- Would the next one to the head put them out? Decided ahead, so the game's own knockout can be ready.
+	function Nl.head_ko(t: { [string]: any }): boolean
+		if t.nl_ko == nil then
+			t.nl_ko = chance(cfg.rub_head * math.clamp(Nl.K[S.gun or 6] or 1, 0.9, 1.3) * (if t.nl_head then 1.5 else 1))
+		end
+		return t.nl_ko
+	end
+
+	-- One of them landed. again: they only just went down, too soon for another reaction.
+	function Nl.on_hit(t: { [string]: any }, hit: { [string]: any }, _hp: number, again: boolean?)
+		local st = t.state
+		if hit.cls == "taser" then
+			if st == "stun" or st == "panic" or st == "shock" or st == "buckle" or st == "rocked" then
+				stop(t) -- the game's stun takes over
+			end
+			S.last_event = "stun gun"
+			return
+		end
+		local head = hit.zone == "head" or hit.zone == "neck"
+		if S.shot_nl == "rubber" then
+			t.nl_look, t.nl_line = S.now + 0.4, t.low == true -- what does the game make of it?
+		end
+		if t.wounds == 0 and t.face_hits < cfg.face_from and not t.hands_bloody then
+			t.nl_wipe = t.nl_wipe or S.now + 0.12 -- the blood the game puts on them comes off again
+		end
+		if hit.gun == 5 and cfg.sn_nofly then
+			t.sn_cap = S.now + 2.5
+		end
+		if doomed(t) or st == "ko" then
+			if st ~= "ko" then
+				N.voice(t, "scream", 0.5)
+			elseif not again and t.nl_more ~= nil and t.nl_more < 5 then
+				t.nl_more += 1
+				t.end_t += 1.5
+			end
+			return
+		end
+		local known = S.shot_nl == "rubber" and F.game_out(t)
+		if known then
+			Nl.seen(t)
+		end
+		if known or hit.own then
+			Nl.out(t, head, if head then Nl.HEAD else Nl.BODY)
+			return
+		end
+		local out = t.nl_pts >= t.nl_need - 0.01
+		if head and not hit.same and not out then
+			out = Nl.head_ko(t)
+			t.nl_ko = nil
+		end
+		if out then
+			Nl.out(t, head, if head then Nl.HEAD else Nl.BODY)
+			return
+		end
+		t.nl_head = t.nl_head or head
+		if again or hit.same then
+			N.voice(t, "hit", 0.5)
+			return
+		end
+		if st == "downed" then
+			N.voice(t, if rand() < 0.6 then "scream" else "plead", 0.5)
+			t.end_t = math.max(t.end_t, S.now + rand_range(3, 6))
+			P.queue(t.handle, 0, 0, 0, 1.0, 0.15, K.LIVE_CLAMP_S)
+			return
+		elseif st == "daze" and head then
+			W.fall(t, rand_range(1800, 3500), cfg.lurch_force * 0.3)
+			N.voice(t, "hit", 0.5)
+			return
+		elseif st ~= "watch" then
+			stop(t)
+		end
+		Nl.react(t, hit, head)
+	end
+
+	-- what it does to someone who was on their feet
+	function Nl.react(t: { [string]: any }, hit: { [string]: any }, head: boolean)
+		local h, zone, bone, k = t.handle, hit.zone, hit.bone, hit.k
+		if t.rag_lock then
+			F.unlock(t)
+		end
+		t.wound_tag = bone or t.wound_tag
+		if head then
+			-- not out, but it rings: down, up again, and staggering about with a hand on the head
+			if cfg.daze_on then
+				local part = part_left(t)
+				t.nl_real = math.max(0.35, part)
+				W.start_daze(t, "head")
+				W.set_real(t, part)
+			else
+				W.sore(t, 2, true, 0.5)
+			end
+			W.fall(t, rand_range(2000, 4200), cfg.lurch_force * 0.3)
+			N.voice(t, "hit", 0.4)
+			S.last_event = "rubber bullet to the head: dazed"
+			return
+		elseif hit.down then
+			Nl.down(t, "gut", bone, rand_range(3, 7))
+			S.last_event = "rubber bullet: stays down"
+			return
+		elseif zone == "leg" then
+			W.sore(t, 2, false, 0.35)
+			if N.speed(h) > 2.2 then
+				W.stumble(t)
+			elseif chance(0.5 * k) then
+				Nl.down(t, "leg", bone, rand_range(3, 7))
+				S.last_event = "rubber bullet: the leg gives way"
+			else
+				W.flinch(t, 40 * k, true)
+			end
+			return
+		end
+		W.sore(t, 1, false, 0.25)
+		if zone == "arm" then
+			if chance(cfg.disarm_chance) then
+				call("WEAPON::MAKE_PED_DROP_WEAPON", "h,b,i32,b,b->h", h, false, 0, false, false)
+			end
+		else
+			local r = rand() - 0.25 * k - 0.07 * t.nl_pts
+			if r < 0 then
+				Nl.down(t, "gut", bone, rand_range(4, 10))
+				S.last_event = "rubber bullet: winded"
+				return
+			elseif cfg.buckle_on and r < 0.3 then
+				W.start_buckle(t, hit)
+				return
+			end
+		end
+		W.flinch(t, 40 * k, true)
+		if Pn.react(t, hit) then
+			t.look_hand = false -- there's no blood to look at
+		end
+	end
+
+	-- The game has them out cold as well: its yellow marker.
+	function Nl.seen(t: { [string]: any })
+		if t.low then
+			Nl.line_ok, Nl.line_miss = true, 0
+		end
+		t.nl_look, t.game_ko = nil, true
+		log_once("nl_game_ko", "non-lethal: a knockout is the game's own too (its yellow marker)")
+	end
+
+	-- Real rubber ammo with your crosshair on someone's head
+	function Nl.aim(cx: number, cy: number, cz: number, fx: number, fy: number, fz: number)
+		local t = if Scan.on_h ~= nil and S.now - Scan.on_t < 0.1 then S.tracked[Scan.on_h] else nil
+		if t == nil then
+			return
+		end
+		local ok, x, y, z = N.bone_pos(t.handle, K.HEAD_BONE)
+		if not ok then
+			return
+		end
+		x, y, z = x - cx, y - cy, z + 0.06 - cz -- (the bone is at the base of the skull)
+		local along = x * fx + y * fy + z * fz
+		if along > 0 and x * x + y * y + z * z - along * along < 0.04 then -- within 20 cm of its middle
+			t.nl_aim = S.now
+		end
+	end
+
+	-- The game's own knockout (see T.lower): someone the next rubber bullet puts out is taken to the game's line
+	-- just before it lands, and back up when it doesn't come.
+	function Nl.tick(t: { [string]: any })
+		if t.nl_wipe ~= nil and S.now >= t.nl_wipe then
+			t.nl_wipe = nil
+			call("PED::CLEAR_PED_BLOOD_DAMAGE", "h->", t.handle)
+		end
+		if t.nl_look ~= nil then
+			if F.game_out(t) then
+				Nl.seen(t)
+				if t.state ~= "ko" and t.state ~= "car" and not doomed(t) then
+					Nl.out(t, false, Nl.BODY)
+				end
+			elseif S.now >= t.nl_look then
+				t.nl_look = nil
+				if t.nl_line then
+					Nl.line_miss += 1
+					if Nl.line_ok == nil and Nl.line_miss >= 4 then
+						Nl.line_ok = false
+						log("non-lethal: the game makes no knockout of the last rubber bullet here, so the mod does it alone")
+					end
+				end
+			end
+		end
+		local st, due = t.state, false
+		if S.nl == "rubber" and Nl.line_ok ~= false and st ~= "ko" and st ~= "car" and st ~= "head" and st ~= "rise"
+			and not t.mount and not t.bare and not doomed(t) then
+			due = (t.nl_need ~= nil and S.now - t.nl_t < 9 and t.nl_need - t.nl_pts <= (Nl.K[S.gun or 6] or 1) + 0.01)
+				or (S.now - (t.nl_aim or -9) < 0.25 and Nl.head_ko(t))
+		end
+		if due then
+			if not t.low and S.now >= (t.nl_low_t or 0) then
+				t.nl_low_t = S.now + 0.15
+				t.nl_low = T.lower(t, true) or nil
+			end
+		elseif t.nl_low and st ~= "ko" then
+			t.nl_low = nil
+			T.raise(t)
+		end
+	end
+
+	-- They died of one at the game's line: here that line kills instead of knocking out. Never again, then.
+	function Nl.line_kills(t: { [string]: any })
+		if t.nl_low and t.low and t.state ~= "ko" and Nl.line_ok == nil and Nl.fresh() then
+			Nl.line_ok = false
+			log("non-lethal: the last rubber bullet kills here instead of knocking out, so from now on the mod does it alone")
+		end
+	end
+
+	-- killed outright by one all the same: worth bringing back? (Not someone who was dying or bleeding out anyway.)
+	function Nl.saves(t: { [string]: any }?): boolean
+		return Nl.fresh() and (t == nil or (t.state ~= "car" and not doomed(t) and t.bleed_fast + t.bleed_slow <= 0))
+	end
+
+	-- up to six times in a row: after that, something else is killing them
+	function Nl.tired(h: string, last: number): boolean
+		if Nl.back_h ~= h or S.now - last > 10 then
+			Nl.back_h, Nl.back = h, 0
+		end
+		Nl.back += 1
+		return Nl.back > 6
+	end
+
+	-- brought back (T.revive): out cold instead of dead
+	function Nl.saved(t: { [string]: any }, head: boolean)
+		Nl.out(t, head, if head then Nl.HEAD else Nl.BODY)
+	end
+
+	-- the menu's test: one hit without a shot
+	function Nl.test(t: { [string]: any }, head: boolean)
+		local hit = { cls = "rubber", zone = if head then "head" else "chest", bone = if head then K.HEAD_BONE else K.CHEST,
+			raw = 25, gun = 1, down = T.on_ground(t) }
+		Nl.count(t, hit)
+		Nl.on_hit(t, hit, t.last_hp)
+	end
+
+	-------------------------------------------------------------------------------------------------
 	-- Per-person updates
 	-------------------------------------------------------------------------------------------------
 	function U.bone_text(bone: number?): string
@@ -5249,7 +5716,9 @@ function Reactions.install(ctx)
 		log(string.format("hit (%s): %s %s, damage %d (game %d), health left %d, bone %s (%s), %s%s%s", t.state, hit.cls,
 			hit.zone, hit.dmg, hit.raw, hp - t.buffer, U.bone_text(hit.bone), hit.how,
 			if hit.down then "on the ground" else "standing", if hit.behind then ", from behind" else "",
-			if hit.takedown then ", takedown" elseif t.low then ", last punch"
+			if hit.takedown then ", takedown"
+				elseif hit.cls == "rubber" then (if t.state == "ko" then "" else string.format(", %.1f of %.1f", t.nl_pts, t.nl_need))
+				elseif t.low then ", last punch"
 				elseif hit.cls == "gun" and t.hs_t == S.now then ", headshot " .. t.hs else ""))
 	end
 
@@ -5329,9 +5798,10 @@ function Reactions.install(ctx)
 		local h = t.handle
 		local st = t.state
 		F.line_kills(t)
+		Nl.line_kills(t)
 		-- killed outright while on their feet: the revive catch may bring them back (experimental)
-		if (st == "watch" or st == "stun" or st == "panic" or st == "shock" or st == "rocked" or st == "daze")
-			and T.revive(h, t) then
+		if (st == "watch" or st == "stun" or st == "panic" or st == "shock" or st == "rocked" or st == "daze"
+			or Nl.saves(t)) and T.revive(h, t) then
 			return
 		end
 		if t.rag_lock then
@@ -5340,7 +5810,7 @@ function Reactions.install(ctx)
 		Fx.stop(t)
 		call("PED::SET_CORPSE_RAGDOLL_FRICTION", "h,f32->", h, cfg.corpse_grip)
 		B.laid(h, T.on_ground(t), t.free_until)
-		local sn = cfg.sn_on and S.gun == 5 and S.now - S.shot_t < 0.6
+		local sn = cfg.sn_on and S.gun == 5 and S.now - S.shot_t < 0.6 and S.shot_nl == nil
 		if sn then
 			-- a sniper kill the game made (its headshots kill whatever the health): no push and no flip
 			-- (No flying), blood out of the back, counted as a sniper headshot
@@ -5378,7 +5848,8 @@ function Reactions.install(ctx)
 			Rx.maybe(t, true)
 		end
 		-- a pool for gun, knife and bleeding deaths; a beating leaves none
-		if t.heavy or t.bleed_fast + t.bleed_slow > 0.003 or S.weapon_cls == "gun" or S.weapon_cls == "blade" then
+		if t.heavy or t.bleed_fast + t.bleed_slow > 0.003 or (S.weapon_cls == "gun" and S.shot_nl == nil)
+			or S.weapon_cls == "blade" then
 			B.pool_for(t, true)
 		end
 		B.add_corpse(t)
@@ -6257,6 +6728,28 @@ function Reactions.install(ctx)
 		shock = U.shock_tick, rise = U.rise_tick, buckle = U.buckle_tick,
 	}
 
+	-- Fire, water and the small bullets of others take health without a reaction. The hidden health mustn't keep
+	-- anyone going through that: when nothing of their own is left, they die. Someone whose last moments are
+	-- playing already (dying, critical, out cold) dies of it when half their health more is gone.
+	U.LAST = { dying = true, head = true, downed = true, ko = true, rise = true }
+	function U.worn(t: { [string]: any }): boolean
+		local real, st = T.real(t), t.state
+		if real > 0 or st == "car" or t.mount or (U.LAST[st] and real > -0.5 * T.real_max(t)) then
+			return false
+		end
+		local fire = T.burning(t)
+		if not fire and S.weapon_cls == "fist" and S.now - t.last_punch < 12 then
+			return false -- a fist fight: falling over cost them that, and the next punch knocks them out
+		end
+		if not t.by_player then
+			local ok, by = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", t.handle, S.player or ZERO_HANDLE,
+				true, true)
+			t.by_player = ok and by == true
+		end
+		W.collapse(t, 0, if fire then "burned to death" else "nothing left of them", nil, nil, st == "ko")
+		return true
+	end
+
 	function U.ped(t: { [string]: any })
 		local h = t.handle
 		local hp = N.health(h)
@@ -6279,6 +6772,9 @@ function Reactions.install(ctx)
 			end
 		end
 		if t.mount and hp >= t.last_hp and F.mount_wait(t, hp) then return end
+		if S.now >= (t.ally_next or 0) and Rl.leave(t) then
+			return
+		end
 		local opened, sure = false, false
 		if cfg.kill_anyone then
 			opened, sure = Rl.dud(t, hp)
@@ -6302,12 +6798,14 @@ function Reactions.install(ctx)
 			end
 		end
 		local ready = S.now >= t.grace_until
+			or (drop >= 0.5 * T.real_max(t) and S.now - S.shot_t > 0.6) -- (no fall takes that much)
 		if not ready and st == "watch" and drop > 2 and S.weapon_cls == "gun" and S.now - S.shot_t < 0.3 then
 			-- back on their feet for under a second and shot again: the game has to say it was you
 			local okr, by = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h, S.player, true, true)
 			ready = okr and by == true
 		end
-		if st ~= "car" and drop > (if st == "watch" or t.mount then 0 elseif st == "downed" or st == "ko" then 2 else 1) and ready then
+		local soft = false -- fists, rubber, a shove: that never kills
+		if st ~= "car" and drop > (if st == "watch" or t.mount or (S.nl == "taser" and st ~= "downed" and st ~= "ko") then 0 elseif st == "downed" or st == "ko" then 2 else 1) and ready then
 			local hit = H.read(t, drop)
 			-- people on the ground or out cold: bleeding moves health a little, only real hits count
 			local counts = not hit.void
@@ -6337,7 +6835,18 @@ function Reactions.install(ctx)
 				if hit.sn and cfg.sn_nofly then
 					t.sn_cap = S.now + 2.5
 				end
+				soft = hit.cls == "fist" or hit.cls == "rubber" or hit.cls == "taser"
+				if hit.blast and hp - t.buffer <= 0 then
+					t.free_until = S.now + 4 -- the blast throws them
+					W.collapse(t, 0, "killed by an explosion", nil, nil, st == "ko")
+					return
+				end
 				local f = U.HIT[st]
+				if hit.cls == "rubber" or hit.cls == "taser" then
+					f = Nl.on_hit
+				else
+					t.nl_real = nil -- a real wound: no longer only bruised
+				end
 				if fists and F.at_line(t) and (out or F.game_out(t)) then
 					f = F.game_ko
 				elseif fists then
@@ -6347,6 +6856,8 @@ function Reactions.install(ctx)
 					if F.clinched(t) then
 						f = F.clinch_hit
 					end
+				elseif f ~= Nl.on_hit and hit.cls ~= "car" and st ~= "ko" and st ~= "downed" and not t.mount and F.clinched(t) then
+					f = F.hold_hit
 				end
 				if f ~= nil then
 					f(t, hit, hp)
@@ -6357,16 +6868,19 @@ function Reactions.install(ctx)
 				if S.now < t.sn_cap then
 					P.queue(h, 0, 0, 0, 0.7, 0.05, 2.0)
 				end
-				if hit.zone == "head" and hit.cls == "gun" and not hit.sn then
+				if hit.zone == "head" and ((hit.cls == "gun" and not hit.sn) or hit.cls == "rubber") then
 					Rx.maybe(t, S.tracked[h] ~= t) -- the hands snap to the head, the knees jerk
 				end
 				if S.tracked[h] ~= t then
 					return
 				end
 			else
-				if hit.void and drop > 2 then
-					hp += drop -- one blow the game took in two parts: only the first counts
+				soft = hit.void and (hit.melee or hit.cls == "car")
+				if soft and (drop > 2 or t.buffer >= 1000) then
+					hp += drop -- a grab, a shove, or one blow the game took in two parts: nothing lost
 					N.set_health(h, hp)
+				elseif hit.void and hit.player_contact then
+					t.by_player = true -- your fire
 				end
 				t.last_hp = hp
 			end
@@ -6374,7 +6888,14 @@ function Reactions.install(ctx)
 			-- They only just went down and are shot again: too soon for another reaction, but the wound
 			-- counts. The fall's own damage doesn't: the game has to say it was you.
 			local hit = H.read(t, drop)
-			if hit.player_contact and hit.cls == "gun" then
+			local rubber = hit.player_contact and hit.cls == "rubber"
+			if rubber then
+				t.by_player = true
+				hp = H.scale(t, hit, hp)
+				if cfg.log_hits then
+					U.log_hit(t, hit, hp)
+				end
+			elseif hit.player_contact and hit.cls == "gun" then
 				t.by_player = true
 				if not opened then
 					Rl.felt(t)
@@ -6397,8 +6918,14 @@ function Reactions.install(ctx)
 				end
 			end
 			t.last_hp = hp
+			if rubber then
+				Nl.on_hit(t, hit, hp, true)
+			end
 		else
 			t.last_hp = hp
+		end
+		if drop > 0 and ready and not soft and t.last_hp <= t.buffer and S.tracked[h] == t and U.worn(t) then
+			return
 		end
 		-- a shot through the heart
 		if t.heart_t > 0 and S.now >= t.heart_t and t.state ~= "dying" and t.state ~= "car" then
@@ -6409,11 +6936,15 @@ function Reactions.install(ctx)
 		if t.ko_look ~= nil then
 			F.look(t)
 		end
+		if S.nl ~= nil or t.nl_t ~= nil or t.nl_low then
+			Nl.tick(t)
+		end
 		if S.now >= (t.rule_next or 0) then
 			F.rules(t)
 		end
-		if (F.grabbing() or t.held_t) and (t.state == "watch" or t.state == "rocked" or t.state == "daze")
-			and not t.mount and F.held(t) and F.hold_tick(t) then
+		local held = (F.grabbing() or t.held_t ~= nil) and not t.mount and F.held(t)
+		if held and (t.state == "watch" or t.state == "rocked" or t.state == "daze" or t.state == "stun"
+			or t.state == "shock" or t.state == "panic" or t.state == "buckle") and F.hold_tick(t) then
 			return
 		end
 		if t.low or t.freed or t.bare then
@@ -6430,7 +6961,7 @@ function Reactions.install(ctx)
 			t.let_go = false
 		end
 		local tick = U.TICK[t.state]
-		if tick ~= nil then
+		if tick ~= nil and not (held and F.wait(t)) then
 			tick(t)
 		end
 		if t.clasp and S.tracked[h] == t then

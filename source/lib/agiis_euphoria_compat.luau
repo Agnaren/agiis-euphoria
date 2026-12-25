@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Combat tracking never owns the visual observers.
-local Compat = {version = "7.5.7"}
+local Compat = {version = "7.6.0"}
 local EVENT = "agiis_euphoria.compat.v1"
 local DETECTOR = "agiis_euphoria.detector.v1"
 
@@ -252,6 +252,239 @@ local function settingsFiles(ctx)
 	return Files
 end
 
+-- The controller (Main > Pad: hold and Pad: press). Hold a button, press a direction on the D-pad: the menu opens,
+-- B closes it. The game knows each button by three names (its menus, its scripts, its front end), and which of them
+-- it passes on changes: on foot, in a car, with the weapon wheel out. VISE's own pad read sees a button whatever the
+-- game does with it, but not every pad. So all of them count, and what the button does in the game (play) as well.
+local BUTTONS={
+	R1={pad="RB",0x110AD1D2,0x91E9231C,0x17BEC168},
+	L1={pad="LB",0xCBD5B26E,0xE624C062,0xE885EF16},
+	R2={pad="RT",0x8CC9CD42,0x26E9CD17,0x6FED71BC,play={0x07CE1E61,0x5B9FD4E2}}, -- shoot, accelerate
+	L2={pad="LT",0x26E9DC00,0x2B314A1E,0x51104035,play={0xF84FA74F,0x6E1F639B}}, -- aim, brake
+}
+-- stick: the left stick pushed that way (on foot, in a car, in a menu). The game's menus may take it for the D-pad.
+local PRESS={
+	{name="D-pad Up",pad="DPAD_UP",0x911CB09E,0x0DC15ADD,0x6319DB71,
+		play={0x4CF871D0},stick={0x8FD015D8,0xDEBD7EF6,0x9CA97399}}, -- the phone
+	{name="D-pad Down",pad="DPAD_DOWN",0x4403F97F,0xB1DA5574,0x05CA7C52,
+		play={0x972F8D1E,0x0F39B3D4},stick={0xD27782E3,0x16D73E1D,0x63898D36}}, -- character wheel, map
+	{name="D-pad Left",pad="DPAD_LEFT",0xAD7FCC5B,0x1AF81D9E,0xA65EBAB4,
+		play={},stick={0x7065027D,0x9DF54706,0x06C089D4}},
+	{name="D-pad Right",pad="DPAD_RIGHT",0x65F9EC5B,0x82A9B758,0xDEB34313,
+		play={0xF1301666},stick={0xB4E465B4,0x97A8FD98,0x5BDBE841}}, -- headlights
+}
+local HOLD={false,{"R1","L1"},{"R1"},{"L1"},{"L2"},{"R2"},{"L2","R2"}} -- pad_open
+local WAY={"menu","pad","front","VISE","game"}
+local QUIET_S=1.2
+
+local function controller(ctx)
+	local Pd,M,S,cfg=ctx.Pd,ctx.M,ctx.S,ctx.cfg
+	local call,log,input=ctx.call,ctx.log,ctx.input
+	local told,down,since,missed,misses=false,false,nil,false,0
+	local known={}
+	for i=1,#PRESS do known[i]={[4]=true} end
+
+	Pd.MORE={
+		pad_open="New in v7.6: hold R1 and press D-pad Up to open this menu, or pick your own buttons. On an Xbox pad R1 is RB, L1 is LB, R2 is RT and L2 is LT. The button you hold still does what it does in the game: R1 takes cover, L2 aims and R2 shoots. If another mod opens its menu with the same buttons, pick others here or use the key.",
+		pad_press="In the game D-pad Up takes out your phone. The first time it can come out together with this menu; after that the mod keeps it away while you hold the button above. Down opens the character wheel, and Right switches the headlights in a car.",
+	}
+
+	local function on(hash)
+		local ok,held=call("PAD::IS_CONTROL_PRESSED","i32,u32->b",0,hash)
+		return ok and held==true
+	end
+	local function any(list)
+		for _,hash in list or {} do
+			if on(hash) then return true end
+		end
+		return false
+	end
+	local function pad(name)
+		local read=input.pad_is_down
+		if not read then return false end
+		local ok,held=pcall(read,name)
+		return ok and held==true
+	end
+	-- How a button comes through, as in WAY: 1 to 3 the game's names for it, 4 VISE's own pad read.
+	local function look(b)
+		if pad(b.pad) then return 4 end
+		for i=1,3 do
+			if on(b[i]) then return i end
+		end
+		return nil
+	end
+
+	local function buttons()
+		return HOLD[cfg.pad_open],PRESS[cfg.pad_press] or PRESS[1]
+	end
+	function Pd.text()
+		local hold,press=buttons()
+		return if hold then " or "..table.concat(hold," + ").." + "..press.name else ""
+	end
+
+	-- Once a session, into vise.log: what VISE's own pad read sees of the controller.
+	local function tell()
+		local function ask(f)
+			if not f then return "-" end
+			local ok,v=pcall(f)
+			return if ok then tostring(v) else "-"
+		end
+		log("VISE's own pad read: backend "..ask(input.pad_backend)..", connected "..ask(input.pad_connected)
+			..", type "..ask(input.pad_type)..", name "..ask(input.pad_name))
+	end
+
+	local function released(hold,press)
+		-- With Log hits on: the button was held, but the D-pad never came. Good to know when someone says it fails.
+		if missed and since and cfg.log_hits and misses<8 and S.real-since>=0.25 then
+			misses+=1
+			log(string.format("controller: %s held for %.1f s, no %s came through",
+				table.concat(hold," + "),S.real-since,press.name))
+		end
+		down,since,missed=false,nil,false
+	end
+
+	function Pd.tick()
+		if not told then
+			told=true
+			tell()
+		end
+		local hold,press=buttons()
+		if not hold or M.page==nil or M.capturing or M.in_kb then
+			down,since,missed=false,nil,false
+			return
+		end
+		if M.open then
+			-- The buttons are the menu's own now. They have to be let go before they open it again.
+			down,since,missed=true,nil,false
+			return
+		end
+		local via
+		for _,name in hold do
+			local b=BUTTONS[name]
+			local way=look(b) or (any(b.play) and 5)
+			if not way then
+				released(hold,press)
+				return
+			end
+			via=via or way
+		end
+		if not since then since,missed=S.real,not down end
+		-- The D-pad does something in the game too: Up takes out the phone. When the held button comes by a name
+		-- that has brought this direction before, the game doesn't get the direction for a moment. Never without
+		-- that proof and never for long: if it doesn't come by that name this time, what it does in the game counts.
+		local ways,quiet=known[cfg.pad_press] or known[1],false
+		if ways[via] and S.real-since<QUIET_S then
+			for _,hash in press.play do
+				quiet=call("PAD::DISABLE_CONTROL_ACTION","i32,u32,b->",0,hash,false)
+			end
+		end
+		local how=look(press)
+		if (how==1 or how==3) and any(press.stick) then
+			how=if on(press[2]) then 2 else nil -- walking with the stick up; one thumb can't be on the D-pad as well
+		end
+		if how then
+			ways[how]=true
+		elseif not quiet and any(press.play) then
+			how=5
+		end
+		if not how then
+			down=false
+			return
+		end
+		missed=false
+		if down then return end
+		down=true
+		log(string.format("controller: %s + %s opens the menu (%s, %s)",table.concat(hold," + "),press.name,WAY[via],WAY[how]))
+		pcall(function() ctx.UI.input.set_device("pad") end) -- the menu shows the controller's buttons at once
+		M.toggle()
+	end
+
+	-- With Log hits on: what the controller sent while the menu was open, written into vise.log when it closes. A
+	-- button that never shows up here never reached the game.
+	local WATCH={up=PRESS[1],down=PRESS[2],left=PRESS[3],right=PRESS[4],LB=BUTTONS.L1,RB=BUTTONS.R1,
+		A={pad="A",0x43DBF61F,0x37933367,0xC7B5340A},B={pad="B",0x308588E6,0x22A3B800,0x156F7119}}
+	local got,was,opened={},false,0
+	local function count(k) got[k]=(got[k] or 0)+1 end
+	function Pd.menu(open)
+		if open and cfg.log_hits then
+			if not was then was,opened=true,S.real end
+			for name,b in WATCH do
+				for i=1,3 do
+					if on(b[i]) then count(name.."/"..WAY[i]) end
+				end
+				if pad(b.pad) then count(name.."/"..WAY[4]) end
+			end
+		elseif was then
+			was=false
+			local parts={}
+			for k,n in got do table.insert(parts,k.." "..n) end
+			table.sort(parts)
+			table.clear(got)
+			log(string.format("controller in the menu (%.0f s, ticks held; the keyboard counts too): %s",S.real-opened,
+				if #parts>0 then table.concat(parts,", ") else "nothing came through"))
+		end
+	end
+end
+
+-- VISE stops an update for good when an error gets out of it, or when it runs into a limit (too many steps in
+-- one go). Then the menu key was dead too, and everyone the mod watched kept the hidden health: nobody could
+-- kill them any more. So others stand by. When the one at work goes quiet, the next lets everyone go and
+-- carries on. The last one only lets everyone go and says so.
+local function standBy(ctx)
+	local C,M,S,log=ctx.C,ctx.M,ctx.S,ctx.log
+	local LAST=5
+	C.stand_by=function(on_tick,beat,release)
+		local turn,beats,bad,wait=1,0,0,0
+		local function free()
+			local ok,err=pcall(release,"idle")
+			if not ok then log("could not let everyone go: "..tostring(err)) end
+		end
+		local function say(text)
+			C.stalled,M.notice_frame=true,nil -- the menu kit doesn't draw now, VISE's own overlay does
+			ctx.note(text,"off",true)
+		end
+		for n=1,LAST do
+			local seen,quiet,shown=-1,0,0
+			on_tick(function(dt)
+				if n==turn and n<LAST then
+					beats+=1
+					if wait>0 then wait-=1 return end
+					local ok,err=pcall(beat,dt)
+					if ok then bad,C.stalled=0,nil return end
+					bad+=1
+					local why=string.sub(tostring(err),1,150)
+					ctx.log_once("tick "..why,"an update failed: "..why)
+					free()
+					if bad==30 then say("Agii's Euphoria has an error and can't run right now. Please send us vise.log.") end
+					if bad>=30 then wait=60 end -- keep trying, now and then
+				elseif n==turn then
+					shown+=if type(dt)=="number" then dt else 0.03
+					if shown>30 then S.note_until=0 end
+				elseif n==turn+1 then
+					quiet=if beats==seen then quiet+1 else 0
+					seen=beats
+					if quiet<3 then return end
+					turn,bad,wait=n,0,0
+					free()
+					if n<LAST then
+						log("VISE stopped the mod's update (see the lines above). It starts again by itself")
+						ctx.note("Agii's Euphoria had an error and started again. Please send us vise.log.","off",true)
+						S.note_until=S.real+8
+						return
+					end
+					log("Agii's Euphoria stopped. The lines above say why; it runs again when you restart the game")
+					if M.paused then -- the menu was open: the game must not stay frozen
+						M.paused=false
+						ctx.call("MISC::SET_TIME_SCALE","f32->",1.0)
+					end
+					say("Agii's Euphoria stopped because of an error. Please send us vise.log, then restart the game.")
+					S.note_until=math.huge
+				end
+			end)
+		end
+	end
+end
+
 function Compat.install(ctx)
 	local C,S,cfg=ctx.C,ctx.S,ctx.cfg
 	local N,B,T,Scan=ctx.N,ctx.B,ctx.T,ctx.Scan
@@ -266,15 +499,27 @@ function Compat.install(ctx)
 	local lastPlayer,lastCharacter,reportedFile=nil,nil,false
 	local waitingForEnable=false
 	C.files=settingsFiles(ctx)
+	controller(ctx)
+	standBy(ctx)
 	local nextStory,inMission,inScene,noted=0,false,false,false
 	local storyPeople,storyMiss={},0
 	local scene,scenesSeen=nil,0
 	C.effects=0
 
+	local HELLO=0
+	local keys,trouble="",nil
+
 	local function announce(name)
 		if announced[name] or #notifications>=16 then return end
 		announced[name]=true
+		if notifications[1]==HELLO and not trouble then notifications[1]=nil end -- this one says that it's ready, too
 		table.insert(notifications,name)
+	end
+
+	-- Everybody sees once that the mod runs and what opens the menu, or why it can't.
+	function C.hello(open,wrong)
+		keys,trouble=open,wrong
+		if wrong or (#notifications==0 and next(announced)==nil) then table.insert(notifications,HELLO) end
 	end
 
 	-- The game creates a player handle long before the loading screen ends.
@@ -332,10 +577,13 @@ function Compat.install(ctx)
 		if not ready or S.real<nextNotice then return end
 		local name=table.remove(notifications,1)
 		local club=name=="Fight Club"
-		local title=name.." compatibility detected"
-		local detail="Agii's Euphoria is ready"
+		local title=if name==HELLO then "Agii's Euphoria is ready" else name.." compatibility detected"
+		local detail=if name==HELLO then keys.." opens the menu" else "Agii's Euphoria is ready"
 		local tone="green"
-		if club and not loaded then
+		if name==HELLO and (trouble or not cfg.enabled) then
+			title,tone=if trouble then "Agii's Euphoria" else "Agii's Euphoria is off","off"
+			detail=trouble or detail
+		elseif club and not loaded then
 			title,detail,tone="Fight Club files detected","Waiting for Fight Club to load","off"
 			reportedFile=true
 		elseif not cfg.enabled then

@@ -20,7 +20,7 @@ MAIN = "agiis_euphoria.luau"
 LIB = "lib/agiis_euphoria_reactions.luau"
 COMPAT = "lib/agiis_euphoria_compat.luau"
 SCRIPTS = (MAIN, LIB, COMPAT)
-VERSION = "7.5.7"
+VERSION = "7.6.0"
 LIMIT = 262_144
 
 
@@ -73,7 +73,7 @@ def exercise(scripts: Path, vise: Path | None, packet: dict) -> None:
         code = (scripts / name).read_text(encoding="utf-8")
         code = re.sub(r"--[^\n]*", "", code)
         methods.update(re.findall(
-            r"\b(?:N|P|T|H|W|Fx|B|F|Car|U|Scan|Pn|Lab|M|Sv|Rx|Wp|Fl|Rl|Pd|C)\.\w+(?=\s*\()", code))
+            r"\b(?:N|P|T|H|W|Fx|B|F|Car|U|Scan|Pn|Lab|M|Sv|Rx|Wp|Fl|Rl|Nl|Pd|C)\.\w+(?=\s*\()", code))
     links = "".join(f'assert(type({name}) == "function", "Missing method {name}")\n'
                     for name in sorted(methods))
     test.write_bytes(header + source + b"\n" + links.encode() + tests)
@@ -83,7 +83,7 @@ def exercise(scripts: Path, vise: Path | None, packet: dict) -> None:
     # Recreate the mod's local state for each simulated reload. Only the
     # in-memory VISE storage table can survive between boots.
     for suite in ("storage", "health_handoff", "compat", "finisher", "tracking", "animations", "hits",
-                  "files", "reactions"):
+                  "files", "reactions", "controller", "standby"):
         scenarios = (ROOT / "tests" / (suite + ".luau")).read_bytes()
         if scenarios.count(marker) != 1:
             sys.exit(f"Missing {suite} test insertion marker")
@@ -94,22 +94,37 @@ def exercise(scripts: Path, vise: Path | None, packet: dict) -> None:
         run(exe, test)
 
     # VISE supplies the module search path. Limit this shim to the CLI harness.
+    told = b'''
+local shown, logged = {}, {}
+vise.log = function(s) table.insert(logged, s) end
+vise.native.available = function() return true end
+vise.ui.draw_rect = ignore
+vise.ui.draw_text = function(_, _, s) table.insert(shown, s) end
+local function boot(script)
+    script()
+    assert(callbacks.hud and not callbacks.tick and not callbacks.unload and not callbacks.menu and next(data) == nil)
+    callbacks.hud()
+    assert(string.find(shown[1], "can't start: scripts/lib/agiis_euphoria_FILE.luau", 1, true))
+    assert(string.find(shown[2], "scripts and plugins", 1, true) and string.find(logged[1], shown[1], 1, true))
+    for _ = 1, 13000 do callbacks.hud() end
+    local n = #shown
+    callbacks.hud()
+    assert(n > 2 and #shown == n, "The message stays on the screen for good")
+end
+'''
     for name, module in [("missing", b'error("absent")'), ("mismatched", b'return {version="old", install=function() end}')]:
-        test.write_bytes(header + b"\nlocal function require() " + module + b" end\n"
-                         + b"local ok, err = pcall(function()\n" + source
-                         + b'\nend)\nassert(not ok and string.find(tostring(err), "scripts/lib/agiis_euphoria_reactions.luau", 1, true))'
-                         + b"\nassert(next(callbacks) == nil and next(data) == nil)\n")
+        test.write_bytes(header + b"\nlocal function require() " + module + b" end\n" + told.replace(b"FILE", b"reactions")
+                         + b"boot(function()\n" + source + b"\nend)\n")
         run(exe, test)
-        print(f"PASS  {name} library fails early with installation guidance", flush=True)
+        print(f"PASS  {name} library: nothing starts, and the screen says which file and what to do", flush=True)
 
     for label, module in [("missing", b'error("absent")'), ("old", b'return {version="old",install=function() end}')]:
         test.write_bytes(header + b'\nlocal baseRequire=require\n'
                          + b'local function require(n) if n=="agiis_euphoria_compat" then ' + module
-                         + b' else return baseRequire(n) end end\nlocal ok,err=pcall(function()\n'
-                         + source + b'\nend)\nassert(not ok and string.find(tostring(err),"agiis_euphoria_compat.luau",1,true))'
-                         + b'\nassert(next(callbacks)==nil and next(data)==nil)\n')
+                         + b' else return baseRequire(n) end end\n' + told.replace(b"FILE", b"compat")
+                         + b'boot(function()\n' + source + b'\nend)\n')
         run(exe, test)
-        print(f"PASS  {label} compatibility library stops startup before tracking", flush=True)
+        print(f"PASS  {label} compatibility library: nothing starts, and the screen says so", flush=True)
 
     if vise is None:
         print("VISE native validation and actual UI kit checks skipped. Use --vise to include them.")

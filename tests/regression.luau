@@ -3,8 +3,8 @@ local data, callbacks, calls, replies = {}, {}, {}, {}
 local function ignore() end
 local function no() return false end
 local function storeValue(k, v) data[k] = v end
+local logTo = ignore
 local vise = {
-    log = ignore,
     storage = {get = function(k) return data[k] end, set = storeValue, remove = function(k) data[k] = nil end},
     native = {available = no, call = function(name, sig, ...)
         calls[name] = table.pack(...)
@@ -12,10 +12,28 @@ local vise = {
         return false
     end},
     input = {is_down = no, just_pressed = no, is_key_down = no},
-    on_tick = function(fn) callbacks.tick = fn end,
-    on_unload = function(fn) callbacks.unload = fn end,
+    -- VISE runs every handler of a script, each on its own. A new start of the script begins a new list.
+    on_tick = function(fn)
+        if callbacks.sealed or not callbacks.ticks then callbacks.ticks, callbacks.sealed = {}, nil end
+        local ticks = callbacks.ticks
+        table.insert(ticks, fn)
+        callbacks.tick = function(dt) for _, f in ticks do f(dt) end end
+    end,
+    on_unload = function(fn) callbacks.unload, callbacks.sealed = fn, true end,
     ui = {on_hud = function(fn) callbacks.hud = fn end, on_menu = function(fn) callbacks.menu = fn end},
 }
+-- The mod carries on after an error in its update. The tests don't, unless they set callbacks.trouble.
+setmetatable(vise, {
+    __index = function(_, k)
+        return if k ~= "log" then nil else function(msg)
+            if not callbacks.trouble and string.find(msg, "an update failed", 1, true) then error(msg, 0) end
+            return logTo(msg)
+        end
+    end,
+    __newindex = function(self, k, v)
+        if k == "log" then logTo = v else rawset(self, k, v) end
+    end,
+})
 -- Translate VISE's library root to the Luau CLI's path relative to this harness.
 local cliRequire = require
 local function require(name)

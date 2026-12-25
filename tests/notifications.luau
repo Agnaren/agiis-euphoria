@@ -60,6 +60,15 @@ local function openMenu()
     tick(2)
     assert(UI.is_open(M.page))
 end
+tick(17)
+local hello=S.compat_popup
+check("The start message says how the menu opens",hello and hello.title=="Agii's Euphoria is ready"
+    and hello.detail=="F1 or R1 + D-pad Up opens the menu" and hello.tone=="green")
+check("Every letter of it is on the screen",greenCount()==#string.gsub(hello.title..hello.detail," ",""))
+tick(60)
+check("For five seconds",not S.compat_popup and greenCount()==0)
+S.player=nil
+C.hello("F1")
 callbacks["agiis_euphoria.detector.v1"]({installed=true, loaded=true, venues="The Cage|-1169|1236|4|40\n"})
 tick(17)
 check("The game HUD receives the enabled popup",S.compat_popup and S.compat_popup.visible
@@ -80,6 +89,13 @@ for _,screen in {{1280,720},{1920,1080},{3440,1440},{1024,768}} do
 end
 tick(60)
 check("The five-second confirmation clears the screen",not S.compat_popup and greenCount()==0)
+tick(20)
+check("The start message doesn't come on top of it",not S.compat_popup)
+cfg.enabled=false
+C.hello("F1")
+tick(17)
+check("Not when another one has said it",not S.compat_popup)
+cfg.enabled=true
 draw.set_screen(1920,1080)
 openMenu()
 for _,name in {"Realistic","Cinematic","Brutal"} do
@@ -189,6 +205,69 @@ pad({accept=true})
 check("A on Run test still selects a target once",not M.open and requests==1 and not S.test_requested)
 UI.input.set_test(nil)
 Scan.crosshair_ped=original
+
+-- The controller through the real menu kit. In the game the kit reads the same buttons by the same names.
+local R1,UP,DOWN,B=0x110AD1D2,0x911CB09E,0x4403F97F,0x308588E6
+local held,kept={},0
+replies["PAD::IS_CONTROL_PRESSED"]=function(_,hash) return held[hash]==true end
+local controls={}
+for action,hash in {up=UP,down=DOWN,back=B,tab_right=R1} do
+    controls[action]=function() return held[hash]==true end
+end
+UI.input.use_game_controls(controls,function() kept+=1 end)
+local function hold(n,...)
+    held={}
+    for _,h in {...} do held[h]=true end
+    tick(n)
+end
+local function where()
+    return M.page.tab,M.page.tabs[M.page.tab].list.selected
+end
+cfg.pad_open,cfg.pad_press=3,1
+M.page:set_tab(1)
+hold(3)
+local tab,row=where()
+hold(3,R1)
+assert(not M.open)
+hold(1,R1,UP)
+check("Hold R1, press D-pad Up: the real menu opens with the controller's buttons",UI.is_open(M.page) and UI.input.device()=="pad")
+hold(12,R1,UP)
+local tab2,row2=where()
+check("The press that opened it does nothing in it",M.open and tab2==tab and row2==row and kept>=12)
+hold(2)
+hold(1,DOWN) hold(2)
+tab2,row2=where()
+check("Then the D-pad moves in it",tab2==tab and row2>row)
+hold(1,R1) hold(1,R1,UP) hold(3)
+tab2=where()
+check("In the menu R1 is the next tab, and with Up it stays open",M.open and tab2==tab+1)
+hold(1,B) hold(3)
+check("B closes it",not M.open)
+hold(3,R1) hold(2,R1,UP) hold(3)
+check("And R1 + D-pad Up opens it again",M.open)
+hold(1,B) hold(3)
+local rows=0
+for _,spec in M.specs[1] do
+    if spec.key=="pad_open" or spec.key=="pad_press" then
+        rows+=1
+        assert(#spec.options==(if spec.key=="pad_open" then 7 else 4) and #M.MORE[spec.key]>80 and spec.desc)
+    end
+end
+check("Both controller rows are in Main with their longer text",rows==2)
+hold(3)
+callbacks.trouble=true
+local run_actions=M.run_actions
+M.run_actions=function() error("made up") end
+tick(40)
+overlayDraws=0
+callbacks.hud()
+check("When the update can't run, VISE's own overlay shows the message",overlayDraws>0 and C.stalled)
+M.run_actions=run_actions
+tick(90)
+overlayDraws=0
+callbacks.hud()
+check("Running again, the menu kit draws the messages",overlayDraws==0 and not C.stalled)
+callbacks.trouble=nil
 callbacks.unload()
 check("Reload removes the old HUD callback",not M.notice_hud)
 print(passed,"notification checks passed")

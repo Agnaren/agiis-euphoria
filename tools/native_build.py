@@ -56,7 +56,7 @@ def test_files(stage: Path):
         return answers if len(requests) > 1 else answers[0]
 
     def request(op, name="", text="", **more):
-        return dict(op=op, name=name, version="7.5.7", cfg=[text[i:i + 4000] for i in range(0, len(text), 4000)], **more)
+        return dict(op=op, name=name, version="7.6.0", cfg=[text[i:i + 4000] for i in range(0, len(text), 4000)], **more)
 
     def look():
         found = ask(dict(op="look"))
@@ -78,7 +78,7 @@ def test_files(stage: Path):
     body = file.read_bytes()
     data = json.loads(body)
     check("The settings are a file people can read", done == [dict(op="wrote", ok=True, name="")]
-          and data["mod"] == "Agii's Euphoria" and data["version"] == "7.5.7" and "name" not in data
+          and data["mod"] == "Agii's Euphoria" and data["version"] == "7.6.0" and "name" not in data
           and data["settings"] == dict(aftermath=0.65, anti_launch=True, blood_on=False, gun_damage=0.46, _r=1)
           and b"\n" not in body.replace(b"\r\n", b""))
     check("They come back just the same", "".join(ask(dict(op="restore"))[0]["cfg"]) == text)

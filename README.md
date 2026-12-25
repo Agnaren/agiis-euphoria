@@ -8,23 +8,32 @@ People react to bullets, punches and cars like people: they stagger, grab their 
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. Fist
 fights last long and end in knockouts and concussions.
 
-## New in 7.5.7
+## New in 7.6.0
 
-- **Headshots kill again:** 7.5.6 left some people alive after any number of them. Some still live
-  through the first, few through the second, and the third always kills. **Shots > Headshots to
-  kill** changes that.
+- **Nobody is invincible:** fire, explosions and bullets from other people hardly hurt the people
+  Agii watches. Now they count in full. If an error stops the mod, it lets everyone go and starts
+  again.
+- **Your partner and your group are left alone,** so they fight and follow you the way they should.
+- **Grabs, clinches and carrying:** Agii waits until you let go. Someone you shoot while you hold them
+  bleeds, but stays in the hold.
+- **A green message says when the mod is ready** and which button opens the menu.
+- **Rubber bullets don't kill any more:** load the game's rubber ammo and people flinch, lose their
+  breath, buckle and end up out cold, but nobody bleeds or dies of it.
+- **Guns > Rubber bullets** is the switch for it, on from the start. **Hits min**, **Hits max** and
+  **Head: out cold** set how much people take.
+- **On a controller, R1 + D-pad Up opens the menu.** The old way, R1 + L1 + Up, didn't always work.
+  Pick your own buttons with **Main > Pad: hold** and **Pad: press**.
+
+## New in 7.5.7 and 7.5.6
+
+- **Headshots kill:** some live through the first, few through the second, and the third always
+  kills. **Shots > Headshots to kill** changes that.
 - **Real knockouts:** the last punch is the game's own knockout, with its yellow hit marker. Choking
-  someone out works again, also in the middle of a fight.
-- **Shorter fights on Standard:** a knockout takes 12 to 20 punches to the head. Brutal keeps the
-  long fights, 22 to 34.
-- **Better fist fights: Off** is the game's own fight now. Agii only adds the blood.
-
-## New in 7.5.6
-
-- **They stay down, and they stay hurt:** nobody falls over and jumps straight back up any more.
-  People who do get up walk off slow and wobbly, with a hand on the wound or on their head.
-- **Long fist fights:** one punch no longer ends them. People get back up, hit back and don't run
-  away. Hitting someone from on top works again.
+  someone out works too, also in the middle of a fight.
+- **Fist fights that last:** 12 to 20 punches to the head on Standard, 22 to 34 on Brutal. People get
+  back up and hit back. **Better fist fights: Off** gives you the game's own fight.
+- **They stay down, and they stay hurt:** people who get up walk off slow and wobbly, with a hand on
+  the wound or on their head.
 - **Blood trail:** a beaten face keeps dripping when you stop hitting, so someone who walks off
   leaves a trail.
 - **Bodies lie still:** no more spinning or sliding off after they die.
@@ -32,7 +41,7 @@ fights last long and end in knockouts and concussions.
 - **Your saves are files:** send one to a friend, or put theirs in the folder.
 
 Want to see it right away? Open **F1 > Main > Test**, pick **Head shot**, **Concussion**,
-**Cover face** or **Brace**, aim at someone and choose **Run test**.
+**Rubber body** or **Brace**, aim at someone and choose **Run test**.
 
 ## Fight Club Compatibility
 
@@ -51,6 +60,8 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
   a limp, a worse aim, groaning, until they go down or pass out.
 - **Guns:** pistols, SMGs, rifles, shotguns and snipers each have their own deadliness, damage,
   knockdown and bleeding.
+- **Rubber bullets:** the game's rubber ammo hurts and knocks out, and people wake up sore. The stun
+  gun leaves no wound.
 - **Snipers:** a headshot drops them dead where they stand, and no sniper hit throws anyone. A body
   hit puts them down on the spot, or into a wall or car close behind them: they stumble back into
   it, hold themselves up a moment, slide down and sit there dying. Works at any range.
@@ -70,28 +81,29 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 - **Still hurt when they get up:** slow, limping, swaying, a hand on the wound, for as long as you set.
 - **No limits (off by default):** Kill anyone lets you hurt and kill people the game protects, god
   mode too. Turn it off and they get their protection back. Leave it off during missions, because
-  a character the mission needs could die.
-- **In-game menu (F1, or R1 + L1 + Up on a controller):** every setting explained in plain words,
+  a character the mission needs could die. Your partner and your group are only hurt with Allies too on.
+- **In-game menu (F1, or R1 + D-pad Up on a controller):** every setting explained in plain words,
   named saves, ready-made setups (Realistic, Cinematic, Brutal), the same settings in a window in
   VISE's own overlay, and every save as a file you can send to a friend.
 
 ## Requirements
 
-Use **VISE 0.9.0 or newer** for Windows x64 with its `scripts/lib` folder. The helper
+Use **VISE 0.9.0 or newer** for Windows x64 with its `scripts/lib` folder. This version is
+checked with 0.9.0 and 0.9.10. The helper
 uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 ## Install
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.5.7.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.6.0.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
    - `scripts/agiis_euphoria.luau`
    - `scripts/lib/agiis_euphoria_reactions.luau`
    - `scripts/lib/agiis_euphoria_compat.luau`
-3. Start the game and press **F1** (or R1 + L1 + Up on a controller).
+3. Start the game and press **F1**. On a controller, hold R1 and press D-pad Up.
 
 The GitHub source archives are for developers. The release ZIP includes
 the compiled helper and the install folders. See [README.txt](README.txt)
@@ -253,8 +265,8 @@ replay a Fight Club knockout, check which game calls are allowed, exercise zone
 entry and exit, and check independent requests from different mods.
 Combat tests exercise the damage sliders, mounted poses, interruptions,
 15- and 40-hit finishes, dismounts and health handoffs. Reaction tests play out
-whole fights, knockouts, holds, headshots in every state, blood trails and fresh
-bodies on a simulated person.
+whole fights, knockouts, holds, headshots in every state, rubber bullets, blood trails
+and fresh bodies on a simulated person.
 File tests write, share, rename, damage and delete settings files.
 Notification tests use the installed VISE kit's recorder to check color,
 placement, menu density and controller hints. They also simulate loading
@@ -271,10 +283,29 @@ local installation without changing it. The tests cannot verify the actual in-ga
 
 ## If F1 does nothing
 
-Look in `vise.log` in your game folder. If it gets no new lines while you play, VISE itself isn't
-starting: another mod pack or loader has probably replaced VISE's `xinput1_4.dll`. Put VISE's file
-back, or ask that loader's author how to load VISE next to it. If the log has lines starting with
-`agiis_euphoria`, the mod is running: check that the key wasn't changed in Main > Menu key.
+A few seconds after you're in the game, a message says **Agii's Euphoria is ready** and which button
+opens the menu.
+
+**You see it, but F1 does nothing.** Many laptops need Fn + F1. On a controller, hold R1 and press
+D-pad Up. If the message names another key, that's the one set under **Main > Menu key**.
+
+**You see an amber message.** It says what's wrong, like a file that is missing.
+
+**You see no message.** Then the mod isn't running. Close the game and check these:
+
+1. **VISE is there.** Your game folder has `vise_core.dll`, and its `plugins` folder has
+   `vise-luau.asi`, which runs every Luau mod. If that one is gone, look under Protection history in
+   Windows Security. Windows has taken some VISE versions for a virus. VISE's maker
+   [calls it a false alarm](https://github.com/letilav0/VISE/issues/414). Get the newest VISE, and
+   only from [its own page](https://github.com/letilav0/VISE/releases).
+2. **The mod is in the right place.** All four files sit where they are in the ZIP, in the folder with
+   `vise_core.dll`, not in a folder inside it like `scripts/scripts`.
+3. **Everything is switched on.** If you use a launcher, VISE and `agiis_euphoria` have to be on in it.
+4. **VISE starts.** `vise.log` in your game folder gets new lines each time you play. If it doesn't,
+   another mod pack or loader has probably replaced VISE's `xinput1_4.dll`. Put VISE's file back, or
+   ask that loader's author how to load VISE next to it.
+
+Still nothing? Send us your `vise.log` and say if you saw a message.
 
 The first time you open the menu after starting the game, the game stops for a moment while VISE
 builds the game's font for its menus. That happens once.
@@ -307,6 +338,7 @@ builds the game's font for its menus. That happens once.
 
 - **Agnar**: the idea, the design, and hours of testing in game.
 - **Ddsuave**, **joykrissa** and **ViceLord** reported the problems fixed in 7.5.6.
+- **Boben** and **YEX** reported problems fixed in 7.6.0.
 - **KaptenJ4F** reported the missed shots and the raised arm.
 - **Dual_Elites** reported the Xbox B button issue.
 - **ShattForte** contributed health, physics, saves, menu and cleanup fixes in [PR #2](https://github.com/Agnaren/agiis-euphoria/pull/2).

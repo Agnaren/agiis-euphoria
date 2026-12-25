@@ -2,7 +2,7 @@
 -- a dripping face, bodies that lie still. Reported by players of 7.5.5; none of it may come back.
 local function boot()
 -- INSERT SCRIPT
-    return {S=S,T=T,U=U,N=N,F=F,W=W,B=B,P=P,K=K,cfg=cfg,M=M,Pn=Pn,Sv=Sv,DEFAULTS=DEFAULTS,PRESETS=PRESETS,
+    return {S=S,T=T,U=U,N=N,F=F,W=W,B=B,P=P,K=K,cfg=cfg,M=M,Pn=Pn,Sv=Sv,DEFAULTS=DEFAULTS,PRESETS=PRESETS,Nl=Nl,
         seed=function(n) rng_state = 0x2545F491+n*104729 for _ = 1, 20 do rand() end end}
 end
 local passed = 0
@@ -98,8 +98,10 @@ local function start(options, stored)
     replies["TASK::TASK_COMBAT_PED"] = function() w.fights = true end
     replies["PED::WAS_PED_KNOCKED_OUT"] = function() return w.gameKo == true end
     replies["PED::_REMOVE_KNOCKED_OUT_STATE"] = function() w.gameKo = false w.freed = true end
-    replies["PED::GET_PED_IS_GRAPPLING"] = function(h) return h == player and w.hold == true end
-    replies["PED::GET_PED_IS_BEING_GRAPPLED"] = function(h) return h == o and w.hold == true end
+    -- w.hold: you have hold of them, w.caught: they have hold of you
+    replies["PED::GET_PED_IS_GRAPPLING"] = function(h) return (h == player and w.hold == true) or (h == o and w.caught == true) end
+    replies["PED::GET_PED_IS_BEING_GRAPPLED"] = function(h) return (h == o and w.hold == true) or (h == player and w.caught == true) end
+    replies["FIRE::IS_ENTITY_ON_FIRE"] = function(h) return h == o and w.burning == true end
     replies["PED::SET_PED_MAX_MOVE_BLEND_RATIO"] = function(_, v) w.limit = v end
     replies["GRAPHICS::_ADD_BLOOD_POOL_AT_COORDS_WITH_PARAMS"] = function(x, y) table.insert(w.drops, {w.t, x, y}) end
     replies["ENTITY::IS_ENTITY_ATTACHED"] = function() return w.carried == true end
@@ -668,7 +670,8 @@ do
         local parts, n = {}, 0
         for k, v in a.DEFAULTS do
             n += 1
-            if k == "hit_flinch_chance" then v = 0.6 elseif k == "sucker_chance" then v = 0.3 elseif k == "gun_damage" then v = 0.4 end
+            if k == "hit_flinch_chance" then v = 0.6 elseif k == "sucker_chance" then v = 0.3 elseif k == "gun_damage" then v = 0.4
+            elseif k == "guard_on" or k == "crawl_on" then v = false end
             table.insert(parts, k.."="..tostring(v))
         end
         if rev then table.insert(parts, "_r="..rev) n += 1 end
@@ -677,9 +680,16 @@ do
     local old = start(nil, {cfg_version=10, cfg=file(nil)})
     check("A 7.5.5 file gets the new standards for what was never touched", old.cfg.hit_flinch_chance == a.DEFAULTS.hit_flinch_chance
         and old.cfg.sucker_chance == a.DEFAULTS.sucker_chance)
-    check("And keeps the player's own values", old.cfg.gun_damage == 0.4)
+    check("And keeps the player's own values", old.cfg.gun_damage == 0.4 and old.cfg.crawl_on == false)
+    check("The old Damage test switched off doesn't switch Block criticals off", old.cfg.guard_on == true)
     local new = start(nil, {cfg_version=10, cfg=file(1)})
     check("Once: the same values chosen in 7.5.6 stay", new.cfg.hit_flinch_chance == 0.6 and new.cfg.sucker_chance == 0.3)
+    check("Also Block criticals, when the player switched that off", new.cfg.guard_on == false)
+    local mine = start(nil, {cfg_version=10, cfg=file(3), save_names="Old|New", ["save:Old"]="gun_damage=0.4;guard_on=false", ["save:New"]="gun_damage=0.4;guard_on=false;_r=1"})
+    mine.Sv.load("Old")
+    local first = mine.cfg.guard_on
+    mine.Sv.load("New")
+    check("The same goes for named saves", first == true and mine.cfg.guard_on == false)
 end
 do -- 7.5.7: a Standard knockout takes 12 to 20 punches, it was 22 to 34 with every preset
     local a = start()
@@ -710,5 +720,499 @@ do -- 7.5.7: a Standard knockout takes 12 to 20 punches, it was 22 to 34 with ev
         got = a.cfg.ko_fist_min.."-"..a.cfg.ko_fist_max
         check(p.name.." fights: "..got, got == ({"8-14", "16-26", "22-34"})[i])
     end
+end
+
+-- Rubber bullets (7.6): the game's own ammo for six guns, Guns > Rubber bullets, and the stun gun ---------------------------
+local RUBBER, SHELLS, STUNGUN = 0xC2A7045A, 0x3DF292D0, 0xF591E1D5
+local ARM, LEG = 0x3363E579, 0x3314F242
+-- a gun in hand; line: what the game does when a rubber bullet takes someone to a third of their health
+local function armed(options, ammo, line)
+    local a, w = start(options)
+    w.weapon, w.ammo, w.line, w.blood, w.wiped = PISTOL, ammo, line, 0, 0
+    replies["WEAPON::GET_WEAPONTYPE_GROUP"] = function() return w.group or 0x18D5FA97 end
+    replies["WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON"] = function() return w.ammo or 0x743D4F54 end
+    replies["WEAPON::GET_CURRENT_PED_WEAPON_ENTITY_INDEX"] = function() return string.rep("g", 16) end
+    replies["WEAPON::_GET_CURRENT_AMMO_TYPE_OF_WEAPON_OBJECT"] = function() return w.loaded or 0x743D4F54 end
+    replies["PED::IS_PED_SHOOTING"] = function() return w.shot == true end
+    replies["PED::IS_PED_IN_MELEE_COMBAT"] = function() return false end
+    replies["PED::IS_PED_PERFORMING_MELEE_ACTION"] = function() return false end
+    replies["PED::CLEAR_PED_BLOOD_DAMAGE"] = function() w.wiped += 1 end
+    for _, name in {"PED::APPLY_PED_DAMAGE_PACK", "GRAPHICS::_ADD_BLOOD_POOLS_FOR_PED", "GRAPHICS::_ADD_BLOOD_POOL_AT_COORDS"} do
+        replies[name] = function() w.blood += 1 return true end
+    end
+    w.run(0.4)
+    return a, w, w.person()
+end
+local function fire(w, bone, damage, gap)
+    w.bone, w.by, w.shot = bone, true, true
+    w.hp = math.max(0, w.hp-damage)
+    if w.line and w.hp > 0 and w.hp <= math.floor(w.mx/3) and not w.gameKo then
+        w.met = (w.met or 0)+1
+        if w.line == "marks" then w.gameKo, w.rag = true, math.max(w.rag, w.t+20) else w.hp = 0 end
+    end
+    w.run(1/HZ)
+    w.shot = false
+    w.run(gap or 0.5)
+end
+local function unhurt(w) -- not a scratch: no wound, no blood, not dying
+    local t = w.person()
+    return w.hp > 0 and t ~= nil and t.wounds == 0 and t.bleed_fast+t.bleed_slow <= 0 and t.hs == 0 and not t.heavy
+        and t.state ~= "dying" and w.blood == 0 and #w.drops == 0
+end
+local function untilOut(w, bone, damage, gap, most)
+    for n = 1, most or 40 do
+        fire(w, bone, damage, gap)
+        local t = w.person()
+        if t == nil or t.state == "ko" then return n, t end
+    end
+    return 99, w.person()
+end
+do
+    local a, w = armed()
+    check("Ordinary ammo is ordinary", a.S.nl == nil)
+    w.ammo = RUBBER w.run(0.4)
+    check("Rubber ammo is seen", a.S.nl == "rubber" and w.said("rubber ammo in your gun"))
+    w.ammo, w.loaded = nil, SHELLS w.run(0.4)
+    check("Also when only the gun itself tells", a.S.nl == "rubber")
+    w.loaded = nil w.run(0.4)
+    check("And when it's gone again", a.S.nl == nil)
+    w.ammo, a.cfg.rub_on = RUBBER, false w.run(0.4)
+    check("Rubber bullets: Off leaves it a real bullet", a.S.nl == nil)
+    a.cfg.rub_on = true w.run(0.4)
+    check("And on again it's rubber", a.S.nl == "rubber")
+    w.ammo, w.weapon = nil, STUNGUN w.run(0.4)
+    check("The stun gun is known", a.S.nl == "taser")
+    w.weapon = HANDS w.run(0.4)
+    check("Fists stay fists", a.S.nl == nil)
+end
+for kind, damage in {["Rubber"] = 25, ["Rubber that hits hard"] = 70} do
+    local least, most, ok, up, floor = 99, 0, 0, 0, 1
+    local n = 40
+    for _ = 1, n do
+        local a, w = armed(nil, RUBBER)
+        local c, t = untilOut(w, CHEST, damage)
+        least, most = math.min(least, c), math.max(most, c)
+        for _ = 1, 12 do fire(w, CHEST, damage, 0.3) floor = math.min(floor, a.T.real(t)/200) end
+        if t.state == "ko" and unhurt(w) then ok += 1 end
+        w.run(110) -- they wake up and get to their feet
+        t = w.person()
+        if w.hp > 0 and (t == nil or (t.state ~= "ko" and t.state ~= "dying" and a.T.real(t) >= 60)) then up += 1 end
+    end
+    check(kind..": out cold after the hits you set, "..least.." to "..most, least >= 3 and most <= 6 and most > least)
+    check(kind..": no wound and no blood, whatever you keep firing "..ok.." of "..n, ok == n)
+    check(string.format("%s: it never takes the last of their health (%.0f%%)", kind, floor*100), floor >= 0.08)
+    check(kind..": and they wake up "..up.." of "..n, up == n)
+end
+do
+    local ok, n, states = 0, 40, {}
+    for i = 1, n do -- everywhere, with every kind of gun, slowly and in bursts
+        local groups = {0x18D5FA97, 0xC6E9A5C5, 0x39D5C192, 0x33431399, 0xB7BBD827}
+        local a, w = armed(nil, RUBBER)
+        w.weapon, w.group = 0x20000000+i, groups[i % 5+1]
+        w.run(0.4)
+        local good = true
+        for _ = 1, 40 do
+            fire(w, ({HEAD, CHEST, ARM, LEG, 0xE07293B0})[math.random(5)], math.random(10, 160), ({0.05, 0.1, 0.4, 2, 6})[math.random(5)])
+            good = good and unhurt(w)
+            local t = w.person()
+            if t then states[t.state] = true end
+        end
+        if good then ok += 1 else print("   ", table.concat(w.logs, "\n    ", math.max(1, #w.logs-6))) end
+    end
+    check("Rubber from any gun, anywhere, any speed: nobody dies or bleeds "..ok.." of "..n, ok == n)
+    check("They go down, buckle and stagger about dazed on the way", states.downed and states.buckle and states.daze and states.ko)
+end
+do
+    local first, dazed, out, n = 0, 0, 0, 30
+    for _ = 1, n do
+        local a, w = armed({rub_head = 1}, RUBBER)
+        if untilOut(w, HEAD, 25) == 1 then first += 1 end
+        a, w = armed({rub_head = 0}, RUBBER)
+        fire(w, HEAD, 25, 1)
+        if w.person().state == "daze" and w.down() then dazed += 1 end
+        if untilOut(w, HEAD, 25) <= 3 then out += 1 end
+    end
+    check("Head: out cold at 100% is every time "..first.." of "..n, first == n)
+    check("At 0% they drop and get up dazed "..dazed.." of "..n, dazed == n)
+    check("A few to the head put them out all the same "..out.." of "..n, out == n)
+end
+do
+    local held, n = 0, 25
+    for _ = 1, n do -- "I want them to look hurt if they try to walk away", for rubber too
+        local a, w = armed({rub_head = 1}, RUBBER)
+        fire(w, HEAD, 25, 0.5)
+        local seen, clips = false, w.clips
+        w.run(90, function()
+            local t = w.person()
+            if t and t.state ~= "ko" and w.clips > clips and (t.sore_head or t.state == "daze") then seen = true end
+        end)
+        if seen and w.hp > 0 then held += 1 end
+    end
+    check("Awake again, they walk off holding their head "..held.." of "..n, held >= n*0.8)
+end
+do -- the game's own knockout, with its yellow marker
+    local marked, early, n = 0, 0, 30
+    for _ = 1, n do
+        local a, w = armed(nil, RUBBER, "marks")
+        local c, t = untilOut(w, CHEST, 25)
+        if t.state == "ko" and t.game_ko and w.gameKo then marked += 1 end
+        if c < 2 then early += 1 end
+        w.run(110)
+        t = w.person()
+        assert(w.hp > 0 and not w.gameKo and (t == nil or not t.low), "Awake, the game knows it too")
+    end
+    check("Rubber bullets: the last one is the game's own knockout "..marked.." of "..n, marked == n and early == 0)
+    marked = 0
+    for _ = 1, n do
+        local a, w = armed({rub_head = 1}, RUBBER, "marks")
+        w.x, w.y = 0, 4
+        replies["CAMERA::GET_GAMEPLAY_CAM_ROT"] = function() return -0.0071, 0, 0 end -- right at the head
+        replies["PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT"] = function(_, buf) buffer.writestring(buf, 0, w.o) return true end
+        w.run(0.6)
+        local ready = w.person().low
+        fire(w, HEAD, 25)
+        local t = w.person()
+        if ready and t.state == "ko" and t.game_ko then marked += 1 end
+    end
+    check("And so is one to the head you aimed at "..marked.." of "..n, marked == n)
+    local a, w = armed({rub_head = 1}, RUBBER, "marks")
+    w.x, w.y = 0, 4
+    replies["CAMERA::GET_GAMEPLAY_CAM_ROT"] = function() return -0.0071, 0, 0 end
+    replies["PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT"] = function(_, buf) buffer.writestring(buf, 0, w.o) return true end
+    w.run(0.6)
+    local low = w.person().low
+    w.weapon = HANDS w.run(1)
+    check("Without a shot they get their health back", low and not w.person().low and w.hp > w.mx/3+10)
+end
+do -- one of the game's critical hits, with rubber ammo
+    for _, marks in {true, false} do
+        local a, w = armed(nil, RUBBER)
+        if marks then w.line = "marks" end
+        fire(w, CHEST, w.hp-math.floor(w.mx/3))
+        local t = w.person()
+        check("A critical hit with rubber: out cold"..(if marks then ", the game's knockout" else ""),
+            t.state == "ko" and unhurt(w) and (t.game_ko == true) == marks and (a.Nl.line_ok == true) == marks)
+        w.run(110)
+        t = w.person()
+        check("And awake again with their health", w.hp > w.mx/3+10 and (t == nil or (t.state ~= "ko" and not t.low)))
+    end
+end
+do -- what if the game does nothing there, or kills?
+    local a, w = armed({ko_min_s = 4, ko_max_s = 5, wake_chance = 1}, RUBBER)
+    local kos = 0
+    for _ = 1, 7 do
+        local c, t = untilOut(w, CHEST, 25)
+        if t and t.state == "ko" then kos += 1 end
+        w.run(30)
+    end
+    check("No knockout from the game: the mod notices and does it alone", kos == 7 and w.hp > 0 and w.said("so the mod does it alone")
+        and not (w.person() and w.person().low))
+    local lived, once, n = 0, 0, 15
+    for _ = 1, n do
+        a, w = armed({revive_on = false}, RUBBER, "kills")
+        local c, t = untilOut(w, CHEST, 25)
+        if w.hp > 0 and t and t.state == "ko" and w.met == 1 then lived += 1 end
+        w.run(110)
+        c, t = untilOut(w, CHEST, 25)
+        if w.hp > 0 and t and t.state == "ko" and w.met == 1 and w.said("kills here instead of knocking out") then once += 1 end
+    end
+    check("A last bullet that kills: brought back, out cold "..lived.." of "..n, lived == n)
+    check("And it never comes to that again "..once.." of "..n, once == n)
+end
+do
+    local back, n = 0, 20
+    for i = 1, n do -- killed outright by the first one
+        local a, w = armed({revive_on = false, survive_chance = 0, head_survive = false}, RUBBER)
+        fire(w, if i % 2 == 0 then HEAD else CHEST, w.hp)
+        local t = w.person()
+        if w.hp > 0 and t and t.state == "ko" and unhurt(w) then back += 1 end
+    end
+    check("Killed outright all the same: back, out cold "..back.." of "..n, back == n)
+    local a, w = armed({rub_on = false, revive_on = false, survive_chance = 0, head_survive = false}, RUBBER)
+    fire(w, HEAD, w.hp)
+    check("With Rubber bullets off, dead is dead", w.hp <= 0)
+    a, w = armed({revive_on = false}, RUBBER)
+    w.y = 300 w.run(0.4)
+    fire(w, HEAD, w.hp)
+    check("From 300 m as well", w.hp > 0 and w.person() and w.person().state == "ko")
+end
+do
+    local a, w, t = armed()
+    fire(w, CHEST, 40)
+    check("Ordinary bullets are what they were", t.wounds > 0 and t.nl_t == nil)
+    a, w, t = armed(nil, RUBBER)
+    a.W.start_dying(t, nil)
+    fire(w, CHEST, 25)
+    check("Someone dying of real wounds isn't saved by rubber", w.hp <= 0 or t.state == "dying" or (t.state == "downed" and t.fatal))
+    a, w, t = armed(nil, RUBBER)
+    t.wounds, t.bleed_slow = 2, 0.5
+    a.cfg.revive_on = false
+    fire(w, CHEST, w.hp)
+    check("Nor someone bleeding to death", w.hp <= 0)
+    a, w, t = armed(nil, RUBBER)
+    t.nl_need, t.nl_pts, t.nl_t = 50, 0, 0
+    fire(w, CHEST, 25, 0.5)
+    local one = t.nl_pts
+    for _ = 1, 3 do w.bone, w.by, w.shot = CHEST, true, true w.hp -= 9 w.run(1/HZ) end
+    w.shot = false
+    check("The pellets of one shot count once", one == 1 and t.nl_pts <= 2.01)
+    a, w, t = armed({rub_on = false}, RUBBER)
+    fire(w, CHEST, 40)
+    check("And so is rubber with Rubber bullets off", t.wounds > 0 and t.nl_t == nil)
+    a, w, t = armed(nil, RUBBER)
+    fire(w, CHEST, 25)
+    check("The blood the game puts on them comes off again", w.wiped > 0)
+end
+do
+    local a, w, t = armed(nil, nil)
+    w.weapon = STUNGUN w.run(0.4)
+    local asks = w.asks
+    w.rag = w.t+7 -- the game's own stun
+    fire(w, CHEST, 1, 3)
+    check("The stun gun: no wound, no blood, the game's own stun", unhurt(w) and t.state == "watch" and w.asks == asks and w.down())
+    a, w, t = armed({kill_anyone = true}, nil)
+    w.weapon = STUNGUN w.run(0.4)
+    local hp = w.hp
+    for _ = 1, 6 do fire(w, CHEST, 0, 0.5) end
+    check("Kill anyone takes nothing for a stun", w.hp == hp and not w.said("kill anyone: your hit took no health"))
+end
+do
+    local a = start()
+    check("On from the start", a.DEFAULTS.rub_on == true and a.cfg.rub_on == true and a.cfg.rub_all == nil)
+    for i, p in a.PRESETS do
+        a.M.load_preset(i)
+        check(p.name..": rubber doesn't kill, hits "..a.cfg.rub_min.." to "..a.cfg.rub_max,
+            a.cfg.rub_on == true and a.cfg.rub_min <= a.cfg.rub_max)
+    end
+    local b, w = armed()
+    b.S.last_event = ""
+    b.Nl.test(w.person(), false)
+    check("The menu's body test does something", b.S.last_event ~= "" and w.hp > 0)
+    b, w = armed()
+    b.Nl.test(w.person(), true)
+    check("And the head test", (w.person().state == "ko" or w.person().state == "daze") and w.hp > 0)
+end
+
+-- Nobody lives on nothing (7.6): fire, water, explosions and other people's bullets. The hidden health swallowed them ------
+local PUTS = {
+    {"standing", function() end},
+    {"critical", function(a, t) a.W.start_downed(t, "crit", nil, false) end},
+    {"shot in the leg", function(a, t) a.W.start_downed(t, "leg", nil, false) end},
+    {"out cold", function(a, t) a.W.start_ko(t, "fist", "test") end},
+    {"dying", function(a, t) a.W.start_dying(t, CHEST) end},
+    {"concussed", function(a, t) a.W.start_daze(t, "fist") end},
+    {"getting up", function(a, t) a.W.start_rise(t, "dying", nil) end},
+}
+-- small damage that nobody of yours did, until they are dead: how much it took
+local function wear(put, take, every, most, before)
+    local a, w, t = armed({tough_on = false, revive_on = false, hurt_s = 0})
+    if put then put(a, t) end
+    w.run(0.5)
+    if before then before(a, w, t) end
+    local sum = 0
+    while w.hp > 0 and w.person() and sum < most do
+        w.by, w.bone, sum = w.mine == true, 0, sum+take
+        w.hp = math.max(0, w.hp-take)
+        w.run(every)
+    end
+    return w.hp <= 0 and sum or 1e9, a, w
+end
+for name, k in {["Fire"] = {{1, 0.1, true}, {2, 0.2, true}, {3, 0.25, true}, {5, 0.25, true}},
+    ["Water or gas"] = {{1, 0.1}, {2, 0.2}, {5, 0.25}}, ["Other people's bullets"] = {{12, 0.4}, {30, 0.5}}} do
+    local most, where = 0, ""
+    for _, p in PUTS do
+        for _, d in k do
+            for _ = 1, 3 do
+                local n = wear(p[2], d[1], d[2], 900, function(_, w) w.burning = d[3] end)
+                if n > most then most, where = n, p[1] end
+            end
+        end
+    end
+    check(string.format("%s: nobody lives on nothing (the longest: %d damage, %s)", name, most, where), most <= 460)
+end
+do
+    local n = wear(nil, 2, 0.2, 900, function(_, w) w.burning = true end)
+    check("Someone on fire has their own health and no more: "..n, n >= 180 and n <= 210)
+    local _, a, w = wear(nil, 5, 0.2, 900, function(_, w) w.burning, w.mine = true, true end)
+    check("Your fire is your kill", a.S.stats.kills == 1 and w.said("burned to death"))
+    check("And no pistol whip", not w.said("pistol whip") and a.S.stats.kos == 0)
+    w.weapon = HANDS
+    a, w = start({tough_on = false})
+    replies["PED::IS_PED_IN_MELEE_COMBAT"] = function() return false end
+    replies["PED::IS_PED_PERFORMING_MELEE_ACTION"] = replies["PED::IS_PED_IN_MELEE_COMBAT"]
+    w.run(1.5)
+    w.burning = true
+    local left = w.person()
+    for _ = 1, 100 do
+        if w.hp > 0 then w.by, w.bone, w.hp = true, 0, math.max(0, w.hp-5) w.run(0.2) end
+    end
+    check("Nor punches, with bare hands", w.hp <= 0 and left.punches == 0 and w.said("burned to death"))
+    _, a = wear(nil, 5, 0.2, 900, function(_, w) w.burning = true end)
+    check("Someone else's isn't", a.S.stats.kills == 0)
+end
+do
+    local one, all = 0, 0
+    for _, p in PUTS do
+        for _ = 1, 6 do
+            all += 1
+            if wear(p[2], 400, 2, 1600) <= 400 then one += 1 end
+        end
+    end
+    check(string.format("One explosion kills whoever it hits (%d of %d)", one, all), one == all)
+    -- your own rocket, on someone who can take a lot
+    local a, w, t = armed({tough_on = false, survive_chance = 1})
+    w.group = 0xA27A4F9F
+    w.weapon = 0x0E1B0E1B
+    w.run(0.4)
+    fire(w, HEAD, 900)
+    check("Your rocket too, and it's no headshot", w.hp <= 0 and a.S.stats.head == 0 and w.said("killed by an explosion"))
+    a, w, t = armed({tough_on = false})
+    fire(w, CHEST, 45)
+    check("A pistol shot isn't one", w.hp > 0 and t.last_hp-t.buffer > 100)
+    -- a very strong gun stays one, for the person you aim at; next to them it's the car you shot
+    for _, aimed in {true, false} do
+        a, w, t = armed({tough_on = false})
+        replies["PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT"] = function(_, buf)
+            if aimed then buffer.writestring(buf, 0, w.o) end
+            return aimed
+        end
+        w.run(0.4)
+        fire(w, LEG, 230)
+        check(if aimed then "A very strong bullet is still a bullet" else "The car you shot next to them is an explosion",
+            w.said("killed by an explosion") ~= aimed and (w.hp > 0) == aimed)
+    end
+    -- a grenade goes off seconds after the throw, right next to you
+    a, w, t = armed({tough_on = false})
+    w.group, w.weapon = 0x5C4C5883, 0x0E1B0E1C
+    w.run(3)
+    w.by, w.bone, w.hp = true, 0, w.hp-260
+    w.run(0.5)
+    check("Your grenade is no pistol whip", w.hp <= 0 and w.said("killed by an explosion") and a.S.stats.kills == 1)
+end
+do -- grabbed and pushed about: the small touches of a fight are nobody's death
+    local a, w = start({tough_on = false})
+    w.fights = true
+    w.run(0.3)
+    local t = w.person()
+    local real = a.T.real(t)
+    for _ = 1, 150 do w.bone, w.by, w.hp = CHEST, true, w.hp-2 w.run(0.1) end
+    check("150 shoves take nothing from them", w.person() == t and a.T.real(t) == real and w.hp > 0)
+end
+do -- a fist fight keeps its own rules: falling over doesn't finish anyone
+    local a, w = start({tough_on = false, ko_on = true})
+    w.fights = true
+    w.run(0.3)
+    local t = w.person()
+    punch(w, HEAD, 18)
+    w.fights = false
+    replies["PED::IS_PED_IN_MELEE_COMBAT"] = function() return false end
+    replies["PED::IS_PED_PERFORMING_MELEE_ACTION"] = replies["PED::IS_PED_IN_MELEE_COMBAT"]
+    w.run(2)
+    w.hp = t.buffer+2
+    t.last_hp, w.by = w.hp, false
+    w.hp -= 3 -- a stumble, not a punch
+    w.run(0.1)
+    check("In a fist fight they stay for the last punch", w.person() == t and w.hp > 0)
+    w.run(12)
+    if w.person() then w.by = false w.hp -= 150 w.run(0.5) end
+    check("Long after it nothing keeps them alive", w.hp <= 0)
+end
+
+-- Grabs and clinches (7.6): with a gun in hand, and when they grab you -------------------------------------------------------
+do
+    local a, w, t = armed({tough_on = false})
+    w.hold = true
+    w.run(0.4)
+    check("A human shield counts as a hold, with a gun in hand", a.F.clinched(t) and t.near)
+    check("The game's own rules are back on for it", w.flags[209] ~= true)
+    local asks = w.asks
+    fire(w, CHEST, 40)
+    fire(w, LEG, 30)
+    check("Shot in a hold they bleed and stay where they are", w.asks == asks and not w.down() and t.wounds == 2
+        and t.bleed_fast+t.bleed_slow > 0 and t.state == "watch" and w.said("a hit in a hold"))
+    fire(w, HEAD, 60)
+    check("A shot to the head ends it", w.hp <= 0 and w.said("killed in a hold"))
+    a, w, t = armed({tough_on = false})
+    w.hold = true
+    w.run(0.4)
+    for _ = 1, 40 do if w.hp > 0 then fire(w, CHEST, 40) end end
+    check("And so does the end of their health", w.hp <= 0)
+    a, w, t = armed({tough_on = false, gun_damage = 0.1, bleed_on = false})
+    w.hold = true
+    w.run(0.4)
+    fire(w, CHEST, 40)
+    w.hold = false
+    w.run(2)
+    fire(w, CHEST, 40)
+    check("Let go of them, the next shot is like any other", w.person() == nil or w.person().state ~= "watch" or w.asks > 0
+        or a.S.last_event ~= "hit in a hold (chest)")
+end
+do
+    local a, w = start({ko_fist_min = 20, ko_fist_max = 20, ko_lucky = 0})
+    w.fights, w.caught = true, true
+    w.run(0.3)
+    local t = w.person()
+    check("Someone who grabs you counts as a hold too", a.F.clinched(t))
+    check("Nothing of the mod throws them off you", a.N.ragdoll(w.o, a.K.RELAX, 500, 500) == false and not w.down())
+    local asks = w.asks
+    for _ = 1, 5 do punch(w, HEAD, 18) end
+    check("Your punches count in it", w.asks == asks and t.punches >= 5 and t.ko_frac > 0)
+    w.caught = false
+    w.run(2)
+    check("And it's over when they let go", not a.F.held(t))
+end
+do -- what the mod had going waits for the end of the hold
+    local a, w, t = armed({tough_on = false})
+    a.W.start_dying(t, CHEST)
+    t.dying_end = a.S.now+3
+    w.rag = 0
+    w.hold = true
+    local asks
+    w.run(0.4)
+    asks = w.asks
+    w.run(2)
+    check("Someone dying isn't thrown out of your arms", w.asks == asks and w.hp > 0)
+    w.run(2)
+    check("But dies in them when it's time", w.hp <= 0 and w.said("died in a hold"))
+    a, w, t = armed({tough_on = false})
+    a.W.start_daze(t, "fist")
+    w.rag = 0
+    w.hold = true
+    w.run(0.4)
+    asks = w.asks
+    w.run(4)
+    check("Someone concussed neither", w.asks == asks and w.hp > 0 and not w.said("update failed"))
+    a, w, t = armed({tough_on = false, wound_down_at = 0.6})
+    w.hold = true
+    w.run(0.4)
+    fire(w, CHEST, 40)
+    t.last_hp = t.buffer+110
+    w.hp, t.bleed_slow = t.last_hp, 0.01
+    asks = w.asks
+    w.run(6)
+    check("Bleeding doesn't pull someone out of your arms", w.asks == asks and t.state == "watch" and a.T.real(t) < 110)
+    w.hold = false
+    w.run(4)
+    check("It does once you let go", w.asks > asks)
+end
+do -- dragged or carried
+    local out, awake, again, n = 0, 0, 0, 30
+    for i = 1, n do
+        local a, w = start()
+        local t = w.person()
+        a.W.start_ko(t, "fist", "test")
+        w.run(i/10)
+        w.carried, w.rag, t.end_t = true, 0, a.S.now+3
+        local asks = w.asks
+        w.run(20)
+        if w.asks == asks and w.person() == t then out += 1 end
+        if t.state ~= "ko" or t.end_t-a.S.now < 1.5 then awake += 1 end
+        w.carried = false
+        w.run(1)
+        if w.asks > asks and w.down() then again += 1 end
+    end
+    check("Carry someone who is out and the mod stays out of it ("..out.." of "..n..")", out == n)
+    check("They don't wake up in your arms", awake == 0)
+    check("Put down, they lie there again", again == n)
 end
 print(passed, "reaction checks passed")

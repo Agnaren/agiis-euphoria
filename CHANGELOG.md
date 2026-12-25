@@ -1,5 +1,74 @@
 # Changelog
 
+## 7.6.0
+
+#### Nobody is invincible
+
+- Some people could take almost any damage. Agii gives the people it watches hidden health, so a
+  wound can play out before they die. Fire, explosions and bullets from other people came off that,
+  so they hardly hurt. Now they count in full, and when someone's own health is gone, they die.
+- An error could stop the mod for good, and everyone near you kept that hidden health. Now Agii lets
+  them go and starts again by itself.
+- Hidden health that was still on someone from before comes off when Agii sees them again.
+
+#### Your partner
+
+- Agii leaves your partner and the people in your group alone. It treated them like strangers, and
+  that got in the way when they fought at your side or followed you.
+- With **Kill anyone** and **Allies too** both on, they can be hurt and die, but only the one you
+  aim at or fight.
+
+#### Grabs, clinches and carrying
+
+- Agii waits while you hold someone, or while someone holds you, also with a weapon in your hand.
+  Its ragdolls could break a grab.
+- Shoot or stab someone you hold, and they bleed but stay in the hold. A shot to the head or the
+  neck ends it, and so does running out of health.
+- Drag or carry someone who is out cold, and Agii stays out of it until you put them down.
+
+#### Rubber bullets
+
+- Rubber bullets don't kill any more. Agii treated the game's rubber ammo like real bullets, so
+  people got wounds, bled and died of it.
+- Now it sees when your gun is loaded with rubber ammo, and nobody bleeds or dies of it. The guns
+  that take it are the Scorpio Nipper .38, Girardi ES9, Klose K17, Duke 556, Moreland 850 and
+  Laird 350.
+- People flinch, lose their breath, buckle, drop their gun, run off or come at you. A few hits later
+  they're out cold, and they wake up sore.
+- One to the head often knocks them out at once. The others go down, get up dazed and stagger about
+  holding their head.
+- The last hit is the game's own knockout, with its yellow hit marker.
+- New on the **Guns** tab: **Rubber bullets**, on from the start. **Hits min**, **Hits max** and
+  **Head: out cold** set how much people take. Standard needs 3 to 6 pistol hits to the body,
+  Realistic 3 to 5, Cinematic 4 to 7 and Brutal 5 to 9. Arms and legs count half and the head
+  double. Shotguns and sniper rifles hit harder.
+- The stun gun leaves no wound and no blood any more. The game's own stun plays.
+- Two new tests under **Main > Test**: Rubber body and Rubber head.
+
+#### Controller
+
+- Hold **R1** and press **D-pad Up** to open the menu. The old way, R1 + L1 + Up, didn't always
+  work. If you still had it, it changes over by itself, once.
+- New on the **Main** tab: **Pad: hold** and **Pad: press**, instead of **Pad buttons**. Pick your
+  own buttons, like L2 and D-pad Up, or turn it off.
+- D-pad Up is the phone's button too. The first time after you start the game, the phone can come
+  out together with the menu. After that it stays away while you hold the button.
+
+#### If the menu doesn't open
+
+- When you're in the game, a green message says that the mod is ready and which button opens the
+  menu.
+- If a file is missing or comes from another version, a message on the screen says which one. Before,
+  nothing showed up at all, and F1 did nothing.
+
+#### Settings
+
+- **Guns > Block criticals** came in 7.5.6 in the place of the old **Damage test**. If you had switched
+  that test off, Block criticals was off too, and people could still die of one hit. It's on now. If
+  you switch it off yourself, it stays off.
+
+Thanks to **Boben** and **YEX**, who wrote to us about the first three and the menu.
+
 ## 7.5.7
 
 A player wrote that people couldn't be knocked out any more, and that shooting them in the head
@@ -85,6 +154,8 @@ about those.
 Thanks to **Ddsuave**, **joykrissa** and **ViceLord** for their reports.
 
 ## 7.5.5
+
+Never released on its own: it came out together with 7.5.6.
 
 #### Shots that went unnoticed
 

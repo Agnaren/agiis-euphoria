@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.5.7 for GTA VI 1.0.2.1 under VISE
+-- Agii's Euphoria v7.6.0 for GTA VI 1.0.2.1 under VISE
 -- Install scripts/ and plugins/ together. The VISE detector is plugins/AgiisCompatibility.asi.
 -- Made by Agnar, with some help from Claude.
 --
@@ -20,10 +20,11 @@
 --   Blood:  wounds bleed, drip on the ground as people move, and people bleed out.
 --   Cars:   what happens to someone you hit depends on how fast you were going.
 --
--- v7.5.7: headshots kill (the third at the latest), the last punch is the game's own knockout with its
---         yellow hit marker, and Better fist fights: Off is really off. CHANGELOG.md has every version.
+-- v7.6.0: the game's rubber bullets hurt and knock out, but they don't kill (Guns > Rubber bullets).
+--         CHANGELOG.md has every version.
 --
--- Keys:   F1 opens the menu (change it on the menu's first tab). In the menu: arrows move, Enter
+-- Keys:   F1 opens the menu, on a controller hold R1 and press D-pad Up (change them on the menu's
+--         first tab). In the menu: arrows move, Enter
 --         picks, Left/Right change a value, Q / E change tab, Space shows more info on rows that
 --         have it, Backspace closes (pad: D-pad, A, X, B, LB/RB).
 --         Ctrl+Shift+R  mod on/off
@@ -33,7 +34,7 @@
 -- rate some frames get no menu: tick_hz = 240 fixes it.
 
 local TAG = "agiis_euphoria: "
-local LIB_VERSION = "7.5.7"
+local LIB_VERSION = "7.6.0"
 local VERSION = LIB_VERSION
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
@@ -41,20 +42,37 @@ end
 
 -- Load all parts before registering callbacks or changing settings. The script name
 -- stays the same so VISE keeps the existing storage and presets.
-local loaded, reactions = pcall(require, "agiis_euphoria_reactions")
-if not loaded or type(reactions) ~= "table" or reactions.version ~= LIB_VERSION or type(reactions.install) ~= "function" then
-	local why = if loaded then "version mismatch" else tostring(reactions)
-	local msg = "Install all three Luau files from the same ZIP, including scripts/lib/agiis_euphoria_reactions.luau (" .. why .. ")"
-	log(msg)
-	error(msg)
+local function part(name: string, ok: boolean, lib: any): any
+	if ok and type(lib) == "table" and lib.version == LIB_VERSION and type(lib.install) == "function" then
+		return lib
+	end
+	-- On the screen too: without it nothing of the mod runs, and F1 does nothing.
+	local what = string.format("Agii's Euphoria can't start: scripts/lib/%s.luau is %s.", name,
+		if ok then "from another version" else "missing or damaged")
+	local fix = "Close the game and copy both folders from the zip, scripts and plugins, into the game folder again."
+	log(what .. " " .. fix)
+	if not ok then
+		log(tostring(lib))
+	end
+	local frames = 12000
+	vise.ui.on_hud(function()
+		if frames > 0 and vise.native.available() then
+			frames -= 1
+			pcall(function()
+				vise.ui.draw_rect(40, 40, 860, 72, 0.12, 0.08, 0.05, 0.96, 6)
+				vise.ui.draw_text(58, 52, what, 1, 0.8, 0.45, 1)
+				vise.ui.draw_text(58, 78, fix, 1, 1, 1, 1)
+			end)
+		end
+	end)
+	return nil
+end
+local reactions = part("agiis_euphoria_reactions", pcall(require, "agiis_euphoria_reactions"))
+local compat = reactions and part("agiis_euphoria_compat", pcall(require, "agiis_euphoria_compat"))
+if not compat then
+	return
 end
 local C: {[string]: any} = {}
-local compatOK, compat = pcall(require, "agiis_euphoria_compat")
-if not compatOK or type(compat) ~= "table" or compat.version ~= LIB_VERSION or type(compat.install) ~= "function" then
-	local msg = "Install the matching scripts/lib/agiis_euphoria_compat.luau from the same ZIP"
-	log(msg)
-	error(msg)
-end
 
 -- The game-look menu kit that ships with VISE (scripts\lib\ui_kit.luau). It must load while this
 -- script loads: it hooks the HUD then.
@@ -234,7 +252,10 @@ local DEFAULTS = {
 	menu_pause = true, -- the world stops while the menu is open
 	menu_draw = 1, -- not used since v7.3.1 (the menu always uses game sprites); kept so older settings load
 	menu_pictures = false, -- the game's own pictures (palms, row bar); off: drawn ones, steadier
-	pad_open = 2, -- controller buttons that open the menu: 1 off, 2 R1 + L1 + Up, 3 R1 + Up
+	-- the controller: hold (1 off, 2 R1 + L1, 3 R1, 4 L1, 5 L2, 6 R2, 7 L2 + R2) and press (1 D-pad Up,
+	-- 2 Down, 3 Left, 4 Right) to open the menu
+	pad_open = 3,
+	pad_press = 1,
 	vise_menu = true, -- every setting in VISE's own menu too
 	vw_desc = 2, -- descriptions in the VISE window: 1 hidden, 2 behind "?", 3 always
 	vw_size = 2, -- size the VISE window opens at: 1 small, 2 medium, 3 large
@@ -507,6 +528,11 @@ local DEFAULTS = {
 	sn_wall_r = 2.5, -- how close behind them it must be (m)
 	sn_wall_all = 1, -- wall slumps from: 1 snipers, 2 every gun (deadly hits)
 	slump_s = 40.0, -- how long they sit against the wall dying (Brutal longer, Realistic shorter)
+	-- v7.6 the game's rubber bullets
+	rub_on = true, -- they hurt and knock out, but don't kill
+	rub_min = 3, -- hits to the body (a pistol's) until they're out cold
+	rub_max = 6,
+	rub_head = 0.75, -- one to the head knocks them out at once
 }
 -- each gun type: head (how deadly a headshot is), body (damage), down (knockdown), bleed; 1 = normal
 local GUN_DEFAULTS = {
@@ -547,10 +573,11 @@ OLD_DEFAULTS.seizure_chance = { 0.6, 0.5 }
 OLD_DEFAULTS.trail_max = { 60, 90 } -- v7.0 (lag where people bled)
 -- Standards v7.5.6 changed. A setting still on the old one takes the new one, once: _r in the stored
 -- text says how many of these changes it has seen. Also for named saves.
-local REV = 2
+local REV = 3
 local RENEWED = {
 	hit_flinch_chance = { 0.6 }, sucker_chance = { 0.3 }, give_up = { 0.5 }, drip_hits = { 14 }, drip_max = { 6, 12 },
 	trail_max = { 10 },
+	guard_on = { false }, -- up to v7.5.4 that was "Damage test", an experiment; Block criticals took over its name
 }
 -- v7.5.7: how many punches a knockout takes now, by the preset the settings come from (slump_s tells which)
 local FISTS = { [20] = { 8, 14 }, [45] = { 16, 26 }, [75] = { 22, 34 } }
@@ -561,7 +588,7 @@ local STALE_KEYS = { "corpse_slide", "stagger_force", "stagger_gap_s", "stagger_
 	"game_menu", "head_mult_on", "head_mult" }
 -- never changed by presets, defaults or slots
 local KEEP_KEYS = { enabled = true, menu_vk = true, menu_draw = true, menu_pictures = true, kill_anyone = true,
-	kill_allies = true, guns_anywhere = true, pad_open = true, vise_menu = true, vw_desc = true,
+	kill_allies = true, guns_anywhere = true, pad_open = true, pad_press = true, vise_menu = true, vw_desc = true,
 	vw_size = true, log_hits = true, missions = true }
 
 local KEY_ORDER = {}
@@ -700,6 +727,11 @@ local function renew(values: { [string]: any }, rev: number?, in_use: boolean?):
 		local to = FISTS[values.slump_s] or { DEFAULTS.ko_fist_min, DEFAULTS.ko_fist_max }
 		values.ko_fist_min, values.ko_fist_max = to[1], to[2]
 		n += if to[1] == 22 then 0 else 2
+	end
+	-- v7.6.0: it was R1 + L1 and Up, which often didn't work (L1 opens the weapon wheel too)
+	if in_use and (rev or 0) < 3 and same_value(values.pad_open, 2) then
+		values.pad_open = DEFAULTS.pad_open
+		n += 1
 	end
 	for k, olds in if (rev or 0) < 1 then RENEWED else {} do
 		for _, old in olds do
@@ -995,6 +1027,7 @@ local PRESETS = {
 			shock_chance = 0.2, rocked_chance = 0.05, buckle_chance = 0.4, sound_gap_s = 3.5,
 			fall_hurt_m = 2.5, fall_severe_m = 5.0, fall_ko_m = 8.0, fall_deadly_m = 18.0, fall_break = 0.8,
 			fall_relapse = 0.3, slump_s = 20.0, sn_kill = 1.0, hurt_s = 60.0, head_max = 2, ko_fist_min = 8, ko_fist_max = 14,
+			rub_max = 5, rub_head = 0.9,
 			pi_body = 1.4, sm_body = 1.3, ri_body = 1.9, sg_body = 2.2, sn_body = 3.0, ot_body = 1.7,
 		},
 	},
@@ -1010,6 +1043,7 @@ local PRESETS = {
 			ko_delay = 0.45, grab_chance = 0.6, buckle_chance = 0.6, crawl_chance = 0.6, sound_gap_s = 3.0,
 			fall_hurt_m = 4.0, fall_severe_m = 8.0, fall_ko_m = 13.0, fall_deadly_m = 30.0, fall_break = 0.6,
 			fall_stay_down = 0.2, slump_s = 45.0, sn_wall = 0.9, ko_fist_min = 16, ko_fist_max = 26,
+			rub_min = 4, rub_max = 7, rub_head = 0.6,
 		},
 	},
 	{
@@ -1028,6 +1062,7 @@ local PRESETS = {
 			bleed_speed = 0.5, blood_amount = 1.25, drip_for = 120.0, drip_max = 60, trail_max = 30, pool_limit = 6, sound_gap_s = 1.5,
 			fall_ko_m = 9.0, fall_deadly_m = 22.0, fall_break = 0.85, fall_stay_down = 0.5, fall_relapse = 0.55,
 			slump_s = 75.0, lean_min_s = 3.0, lean_max_s = 6.5, sn_wall = 0.85, ko_fist_min = 22, ko_fist_max = 34,
+			rub_min = 5, rub_max = 9, rub_head = 0.5,
 		},
 	},
 }
@@ -1190,6 +1225,8 @@ local S: { [string]: any } = {
 	in_vehicle = false,
 	veh_speed = 0.0,
 	shot_t = -99.0, -- the player last fired (world clock)
+	shot_nl = nil :: string?, -- what that shot was (the same words as nl)
+	nl = nil :: string?, -- the gun in your hand: "rubber" (that ammo is in it) or "taser"
 	melee_t = -99.0, -- the player was last in a fight
 	melee_target = nil :: string?,
 	stats = {
@@ -1233,13 +1270,13 @@ local S: { [string]: any } = {
 -- N natives, P pushes, T tracking, H hits, W wounds and deaths, Fx posturing, seizures, reaching
 -- and crawling, B blood, F fights, Car car hits, U per-person updates, Scan finding people, Pn panic
 -- and shock of the people you shoot, Lab tests, M the menu, Sv named saves, Rx head reflexes, Wp guns,
--- Fl falls, Rl the No limits rules, Pd the controller and the VISE menu window
-local N, P, T, H, Car, Scan, Lab, Sv, Wp, Pd = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+-- Fl falls, Rl the No limits rules, Nl rubber bullets, Pd the controller and the VISE menu window
+local N, P, T, H, Car, Scan, Lab, Sv, Wp = {}, {}, {}, {}, {}, {}, {}, {}, {}
 -- The reaction library installs methods on these shared tables. Menu
 -- callbacks refer to later rows. The build verifies the cross-file calls.
 type Methods = { [string]: any }
 local W: Methods, B: Methods, F: Methods, U: Methods, Fx: Methods = {}, {}, {}, {}, {}
-local Pn: Methods, M: Methods, Rx: Methods, Fl: Methods, Rl: Methods = {}, {}, {}, {}, {}
+local Pn: Methods, M: Methods, Rx: Methods, Fl: Methods, Rl: Methods, Nl: Methods, Pd: Methods = {}, {}, {}, {}, {}, {}, {}
 
 -- a short message on screen (and in the log)
 local function note(msg: string, tone: string?, quiet: boolean?)
@@ -2032,6 +2069,7 @@ function T.due(h: string, t, slot: number): boolean
 	return t.state ~= "watch" or t.slot == slot or t.mount ~= nil or h == S.melee_target
 		or t.bleed_fast + t.bleed_slow > 0 or t.fall_air or t.broken == "arm" or h == Scan.far_h
 		or (t.sore or 0) > 0 or t.unko_until ~= nil or (t.drip_until or 0) > S.now
+		or (S.nl ~= nil and h == Scan.on_h) or t.nl_low == true
 end
 
 -- Keep the actual maximum we installed separate from damage calculations.
@@ -2156,9 +2194,15 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 			-- Only HP was reset. Removing our known maximum cannot clamp that HP.
 			T.reset_max(t)
 		elseif external and reason ~= "zone" and t.buffer >= 1000 and finite(hp) and finite(mx) and mx > 0
-			and mx < t.buffer and hp > t.buffer and hp <= t.owned_max then
+			and hp > t.buffer * 0.5 and hp <= t.owned_max and math.abs(t.last_hp - hp) <= 1000 then
 			-- Only the maximum was changed: our hidden health is still in there, and nothing could kill them.
-			N.set_health(h, math.min(mx, hp - t.buffer))
+			local own = mx - (t.owned_max - t.base_max - t.extra)
+			if own >= 1 and own <= 1000 then
+				N.set_max_health(h, own, mx)
+			else
+				own = mx
+			end
+			N.set_health(h, math.clamp(hp - t.buffer, 1, math.max(1, own)))
 		end
 	end
 	if external then
@@ -2284,6 +2328,8 @@ function T.make_room(): boolean
 	return S.count < K.MAX_TRACKED
 end
 
+T.OWN = { 100000, 250000, 30000 } -- the hidden health the menu offers, but not the smallest: that could be anyone's
+
 function T.track(h: string, first: boolean?)
 	if not cfg.enabled or h == S.player or T.holds[h] or T.cleanup[h] or S.corpse_set[h] then return end
 	local rej = S.reject[h]
@@ -2308,6 +2354,12 @@ function T.track(h: string, first: boolean?)
 		S.reject[h] = S.now + 60
 		return
 	end
+	-- Your partner and your group go down and get up again the game's own way, and they need their own health for it.
+	if Rl.ally(h) and not Rl.fair(h) then
+		log_once("ally", "someone at your side is left alone")
+		S.reject[h] = S.now + (if cfg.kill_anyone and cfg.kill_allies then 0.3 else 5)
+		return
+	end
 	if N.is_dead(h) then
 		if T.revive(h, nil) then
 			return
@@ -2328,8 +2380,26 @@ function T.track(h: string, first: boolean?)
 		return
 	end
 
-	-- A maximum above the smallest fallback buffer can be another mod's
-	-- deliberate setting or a previous session's buffer. Never guess its base.
+	-- Hidden health of ours that stayed on (VISE stopped the script, or another mod got in between) comes off
+	-- first: with it nobody could ever kill them. An ordinary maximum with exactly our number on top is ours.
+	if mx > 1000 then
+		for _, b in T.OWN do
+			local own = mx - b
+			if own >= 50 and own <= 1000 then
+				N.set_max_health(h, own, mx)
+				N.set_health(h, math.clamp(if hp > b then hp - b else hp, 1, own))
+				hp, mx = N.health(h), N.max_health(h)
+				if not finite(hp) or not finite(mx) or hp <= 0 or mx <= 0 then
+					S.reject[h] = S.now + 5
+					return
+				end
+				log_once("leftover", string.format("hidden health left from before came off someone (health %d of %d now)", hp, mx))
+				break
+			end
+		end
+	end
+	-- Any other maximum above the smallest fallback buffer can be another mod's
+	-- deliberate setting. Never guess its base.
 	local add_health = mx <= 1000
 	local extra = 0
 	if add_health and cfg.tough_on and chance(cfg.tough_chance) then
@@ -2597,6 +2667,14 @@ function T.real_max(t: { [string]: any }): number
 	return t.base_max + t.extra
 end
 
+function T.burning(t: { [string]: any }): boolean
+	if S.now >= (t.fire_next or 0) then
+		t.fire_next = S.now + 0.4
+		t.fire = N.flag("FIRE::IS_ENTITY_ON_FIRE", t.handle)
+	end
+	return t.fire == true
+end
+
 -- Revive catch (experimental): someone the game killed outright with your shot a moment ago (a
 -- burst through the hidden health, or someone not watched yet) lives on after all, the way the head
 -- and body rules say: instant deaths stay dead. Never for mission people. Off by itself when the
@@ -2606,8 +2684,9 @@ T.revive_fails = 0
 function T.revive(h: string, t: { [string]: any }?): boolean
 	if not cfg.enabled or T.holds[h] or T.cleanup[h] or C.blocked(h) then return false end
 	if t and (S.tracked[h] ~= t or N.max_health(h) ~= t.owned_max) then return false end
-	if not cfg.revive_on or T.revive_works == false or S.player == nil or S.now - S.shot_t > 1.5
-		or (t == nil and S.count >= K.MAX_TRACKED) then
+	local nl = Nl.saves(t) -- a rubber bullet: nobody dies of it, whatever the rules below say
+	if not (cfg.revive_on or nl) or T.revive_works == false or S.player == nil or S.now - S.shot_t > 1.5
+		or (t == nil and S.count >= K.MAX_TRACKED and not (nl and T.make_room())) then
 		return false
 	end
 	local function no(why: string): boolean
@@ -2615,12 +2694,18 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 		return false
 	end
 	local last = S.revived[h]
-	if last ~= nil and S.now - last < 60 then
+	if last ~= nil and (if nl then Nl.tired(h, last) else S.now - last < 60) then
 		return no("brought back once already")
+	end
+	if nl then
+		local okv, inside = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false)
+		if not okv or inside == true then
+			return no("in a car")
+		end
 	end
 	local okm, mission = call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", h)
 	local oks, src = call("PED::GET_PED_SOURCE_OF_DEATH", "h->h", h)
-	if not okm or mission == true or not oks or src ~= S.player or N.dist(h) > 120 then
+	if not okm or mission == true or not oks or src ~= S.player or N.dist(h) > (if nl then 600 else 120) then
 		return no(if mission == true then "a mission needs them" elseif src ~= S.player then "someone else did it" else "too far")
 	end
 	-- only someone who died just now: watched alive until this moment, or the game's clock says so
@@ -2645,8 +2730,10 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 	local sn = cfg.sn_on and S.gun == 5 -- a sniper: Headshot kills decides (the heavy .50 always kills)
 	-- which shot to the head it was; one the mod saw them live through already isn't rolled again
 	local seen = t ~= nil and t.hs > 0 and S.now - t.hs_t < 1.5
-	local hs = (if t then t.hs else 0) + (if head and not seen then 1 else 0)
-	if head and sn then
+	local hs = (if t then t.hs else 0) + (if head and not seen and not nl then 1 else 0)
+	if nl then
+		-- (not a question of luck)
+	elseif head and sn then
 		if S.weapon == W.SN_HEAVY or chance(cfg.sn_kill) then
 			return no("a sniper headshot")
 		end
@@ -2702,11 +2789,13 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 		return true
 	end
 	T.shot_dir(nt)
-	nt.heavy = true
+	nt.heavy = not nl
 	nt.by_player = true
 	nt.hs, nt.hs_t = hs, S.now
 	S.stats.revived += 1
-	if head and sn then
+	if nl then
+		Nl.saved(nt, head)
+	elseif head and sn then
 		W.start_ko(nt, "head", "sniper headshot: out cold", chance(0.6)) -- the rare one that lives
 	elseif head then
 		-- the headshot survivor's own way: most get back up (dazed, stumbling), some seize or lie there
@@ -2793,7 +2882,11 @@ function H.read(t: { [string]: any }, raw: number): { [string]: any }
 	hit.behind = T.from_behind(t)
 	hit.spine = hit.bone ~= nil and K.SPINE[hit.bone] == true
 	local quiet = S.now - S.shot_t > 0.6 -- you haven't fired just now
-	if (okv and by_veh == true and (N.speed(h) > 1.5 or (S.in_vehicle and dist < 12)))
+	local fire = raw < 60 and (not hit.player_contact or (quiet and S.now - S.melee_t > 0.6)) and T.burning(t)
+	local big = raw >= 0.5 * T.real_max(t)
+	if fire then
+		hit.how = "fire"
+	elseif (okv and by_veh == true and (N.speed(h) > 1.5 or (S.in_vehicle and dist < 12)))
 		or (S.in_vehicle and quiet and hit.player_contact and dist < 12) then
 		hit.cls = "car"
 	elseif hit.by_player and S.weapon_cls ~= "gun" and not S.in_vehicle and dist <= 3.2 then
@@ -2803,11 +2896,15 @@ function H.read(t: { [string]: any }, raw: number): { [string]: any }
 			hit.zone = if rand() < (if hit.cls == "fist" then 0.55 else 0.5) then "head" else "body"
 			hit.how = "melee, no bone"
 		end
-	elseif hit.by_player and dist <= 2.2 and quiet and (raw < 300 or raw >= K.TAKEDOWN) and not S.in_vehicle then
+	elseif hit.by_player and S.nl == "taser" and raw <= 5 then
+		hit.cls = "taser"
+	elseif hit.by_player and dist <= 2.2 and quiet and (raw < 300 or raw >= K.TAKEDOWN) and not S.in_vehicle
+		and not (big and S.gun == 6 and Wp.heavy(S.weapon)) then
 		hit.cls = "blunt" -- a pistol whip, not a shot
 		hit.how ..= ", pistol whip"
 	elseif hit.by_player then
-		hit.cls = "gun"
+		hit.cls = if S.shot_nl == nil or S.now - S.shot_t > 1.5 then "gun"
+			elseif S.shot_nl == "taser" then "taser" else "rubber" -- not a wound (Nl)
 		hit.gun = S.gun
 		if raw >= K.HEADSHOT_RAW and (hit.bone == nil or hit.bone == 0) then
 			hit.zone, hit.how = "head", "headshot damage"
@@ -2822,7 +2919,8 @@ function H.read(t: { [string]: any }, raw: number): { [string]: any }
 	-- the wound it would have been without that (a sniper's as a deadly one); H.scale gives the rest back.
 	if t.buffer >= 1000 and raw > t.buffer * 0.5 then
 		hit.crit, hit.lost = true, raw
-		hit.raw = math.floor(T.real_max(t) * (if hit.melee then 0.2 elseif hit.gun == 5 then 1.5 else 0.66))
+		hit.raw = math.floor(T.real_max(t) * (if hit.melee or hit.cls == "rubber" then 0.2
+			elseif hit.gun == 5 then 1.5 else 0.66))
 		hit.dmg = hit.raw
 		hit.takedown = hit.melee
 		T.crits += 1
@@ -2837,14 +2935,34 @@ function H.read(t: { [string]: any }, raw: number): { [string]: any }
 			elseif hit.cls == "car" then raw <= 5 and S.veh_speed < 5
 			else raw <= 3 and (quiet or not hit.player_contact)
 	end
+	if (hit.cls == "gun" or hit.cls == "other") and not hit.crit and not hit.void then
+		if fire then
+			hit.void = true -- burning: that's the game's, all of it counts
+		elseif big then
+			-- half their health or more in one blow, and no bullet of yours explains it: an explosion
+			local gun = if hit.by_player then S.gun else nil
+			hit.blast = not hit.by_player or (quiet and not (gun == 5 and S.now - S.shot_t < 3))
+				or (gun == 6 and Wp.heavy(S.weapon))
+				or (raw >= T.real_max(t) and gun ~= nil and gun <= 3 and hit.zone ~= "head" and hit.zone ~= "neck"
+					and not (Scan.on_h == h and S.now - Scan.on_t < 0.5)) -- (you shot a car or a barrel next to them)
+			if hit.blast and (hit.zone == "head" or hit.zone == "neck") then
+				hit.zone = "chest" -- not a shot to the head
+			end
+		end
+	end
 	hit.wm = Wp.mult(hit.gun)
-	hit.sn = cfg.sn_on and hit.gun == 5 -- a sniper (Guns > Sniper)
+	hit.sn = cfg.sn_on and hit.gun == 5 and hit.cls == "gun" -- a sniper (Guns > Sniper)
 	return hit
 end
 
 -- Our own damage scale: punches, bats, knives, and gunshots to the body, arms and legs. The game's
 -- damage is given back in part. Returns the health after the change.
 function H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): number
+	if hit.cls == "rubber" or hit.cls == "taser" then
+		return Nl.scale(t, hit, hp)
+	elseif hit.blast then
+		return hp
+	end
 	if hit.takedown and not F.hard_blow(t, hit) then
 		if hit.crit then
 			T.sunk(t, hit.lost)
@@ -2875,7 +2993,9 @@ function H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): numb
 			return hp -- headshots: the head model decides
 		end
 		local body = (hit.wm or Wp.ONE).body
-		if zone == "arm" or zone == "leg" then
+		if cls == "other" then
+			mult = 1.0 -- someone else's bullet does what the game gives it, your partner's too
+		elseif zone == "arm" or zone == "leg" then
 			mult = cfg.limb_damage * body
 		else
 			mult = cfg.gun_damage * body
@@ -2920,6 +3040,19 @@ function Wp.type_of(w: number): number
 	log(string.format("gun 0x%08X: weapon group 0x%08X, counted as %s", w, if ok and type(g) == "number" then g else 0,
 		GUN_NAMES[gt]))
 	return gt
+end
+
+-- something that explodes: thrown (grenades) or heavy (launchers)
+Wp.big = {} :: { [number]: boolean }
+function Wp.heavy(w: number): boolean
+	if Wp.big[w] == nil then
+		local ok, g = call("WEAPON::GET_WEAPONTYPE_GROUP", "u32->u32", w)
+		if not ok then
+			return false
+		end
+		Wp.big[w] = g == 0x5C4C5883 or g == 0xA27A4F9F
+	end
+	return Wp.big[w]
 end
 
 -- head: how deadly a headshot is, body: damage, down: knockdown, bleed: bleeding (1 = normal)
@@ -2968,7 +3101,7 @@ end
 reactions.install({
 	K = K, S = S, C = C, cfg = cfg,
 	N = N, P = P, T = T, H = H, W = W, Fx = Fx, B = B, F = F, Car = Car,
-	U = U, Scan = Scan, Pn = Pn, M = M, Rx = Rx, Wp = Wp, Fl = Fl, Rl = Rl,
+	U = U, Scan = Scan, Pn = Pn, M = M, Rx = Rx, Wp = Wp, Fl = Fl, Rl = Rl, Nl = Nl,
 	BONE_ZONE = BONE_ZONE, PACKS = PACKS, WEAPON_CLASS = WEAPON_CLASS, ZERO_HANDLE = ZERO_HANDLE,
 	log = log, log_once = log_once, call = call, valid = valid, to_i32 = to_i32,
 	normalize = normalize, norm3 = norm3, rotate = rotate, lerp = lerp,
@@ -2980,6 +3113,7 @@ compat.install({
 	call=call, valid=valid, log=log, log_once=log_once, note=note, events=(vise :: any).events,
 	story=(vise :: any).story,
 	Sv=Sv, Store=Store, K=K, keys=KEY_ORDER, same=same_value, pack=serialize, unpack=deserialize, fresh=fresh,
+	Pd=Pd, UI=UI, input=vise.input,
 })
 
 -------------------------------------------------------------------------------------------------
@@ -3042,8 +3176,8 @@ function Scan.aim()
 		if ok and got == true then
 			local h = buffer.readstring(Scan.abuf, 0, 16)
 			if valid(h) and h ~= S.player then
-				T.track(h, true)
 				Scan.on_h, Scan.on_t = h, S.now
+				T.track(h, true)
 				if S.tracked[h] ~= nil then
 					log_once("aim", "aim: the person you aim at is watched before you shoot")
 				end
@@ -3094,7 +3228,7 @@ function Scan.far(cx, cy, cz, fx, fy, fz)
 		Scan.sn_h, Scan.sn_t = h, S.now
 	end
 	T.track(h, true)
-	if cfg.kill_anyone and d < 40 then
+	if (cfg.kill_anyone and d < 40) or S.nl == "rubber" then
 		local okc, x, y = N.coords(h)
 		if okc and (x - px) ^ 2 + (y - py) ^ 2 < 0.36 then
 			Scan.on_h, Scan.on_t = h, S.now -- the ray ended on their body
@@ -3284,7 +3418,7 @@ function Scan.player()
 	if S.now - Scan.sn_t >= 0.3 then Scan.sn_h = nil end
 	N.player_position()
 	if N.flag("PED::IS_PED_SHOOTING", p) then
-		S.shot_t = S.now
+		S.shot_t, S.shot_nl = S.now, S.nl
 		if S.gun == 5 and S.now - Scan.sn_t < 0.3 then
 			P.sn_c, P.sn_ct = Scan.sn_h, S.now -- killed before the mod watched them: held still too
 		end
@@ -3320,6 +3454,7 @@ function Scan.player()
 	S.weapon = w
 	S.weapon_cls = cls
 	S.gun = gun
+	S.nl = Nl.look(p, w, cls)
 	local okv, inv = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", p, false, false, false)
 	S.in_vehicle = okv and inv == true
 	S.veh = nil
@@ -3341,7 +3476,7 @@ end
 Lab.TESTS = { "Death", "Head shot", "Spine", "Legs", "Bleed", "Knockout", "Concussion", "Bat fatal", "Neck",
 	"Seizure", "Arms up", "Frozen", "Critical", "Panic", "Charge", "Lost", "Rocked", "Out on feet", "Gives up",
 	"Wounded", "Head reflex", "Crawl", "Buckle", "Get up", "Fall 5 m", "Fall 8 m", "Fall 12 m", "Fall 25 m",
-	"Sniper head", "Sniper body", "Wall slump", "Cover face", "Brace" }
+	"Sniper head", "Sniper body", "Wall slump", "Cover face", "Brace", "Rubber body", "Rubber head" }
 Lab.later = {} :: { { at: number, t: { [string]: any }, n: number } }
 
 -- the head reflex test: three reflexes, a second apart, on someone lying there
@@ -3550,6 +3685,8 @@ function Lab.run_test()
 		t.wounds = 2
 		t.bleed_slow = math.max(t.bleed_slow, 0.02)
 		W.worsen(t, { zone = "belly", bone = nil, cls = "gun" })
+	elseif name == "Rubber body" or name == "Rubber head" then
+		Nl.test(t, name == "Rubber head")
 	elseif name == "Sniper head" or name == "Sniper body" then
 		local head = name == "Sniper head"
 		t.sn_cap = S.now + 2.5
@@ -3690,7 +3827,7 @@ M.MORE = {
 	head_max = "Some live through the first headshot, few through the second, and this one always kills. It counts for each person and doesn't start over when they get back up. At 1 every headshot kills.",
 	head_reflex = "When a bullet hits the head, the nerves still fire: the hands snap up to protect the head and the knees jerk up, once, then the body goes limp. It also happens on people who just died. 50% is about every other head hit.",
 	head_survive = "With this on, a headshot doesn't always kill. Some people live a while: they stand dazed holding their head, stumble off, seize or lie there crying. The Guns tab sets how deadly each gun's headshots are.",
-	kill_allies = "People in your group, like a partner who follows you, keep their protection unless this is on too. With it on, they can be hurt and die like anyone else.",
+	kill_allies = "The mod leaves your partner and the people in your group alone. They go down and get up the way they do without it. With this and Kill anyone on, the one you aim at or fight can be hurt and die like anyone else.",
 	kill_anyone = "People the game protects can be hurt and die. Some protection can be seen and comes off right away. God mode can't be seen: when a hit of yours takes no health, it comes off then, and that hit counts. Turning this off gives living people their protection back. Be careful. A mission can fail if someone it needs dies.",
 	ko_fist_min = "A knockout takes between this many and Punches max head punches (body punches count a little). Fewer means short fights; more means long brawls. Standard is 12 to 20, Brutal 22 to 34.",
 	log_hits = "Writes each hit (body part, damage, what happened) into vise.log in the game folder. Turn it on when something looks wrong and send the log with your report.",
@@ -3698,7 +3835,6 @@ M.MORE = {
 	menu_pause = "The world slows almost to a stop while the menu (or a box from it) is open, so nobody dies or runs off while you change things. It goes back to normal when you close it.",
 	nearby_on = "The mod watches everyone near you (up to 45 m) before you shoot, so they already have their hidden health and the very first shot gets a full reaction. Off: only people you aim at or hit are watched.",
 	overkill_damage = "Hits bigger than this always kill at once, the way a shotgun blast up close or a sniper round would. Lower it for more instant deaths.",
-	pad_open = "New in v7.3.3. Hold R1 (RB on an Xbox pad), and L1 (LB) too if you picked R1 + L1 + Up, then press Up on the d-pad: this menu opens. B closes it. Other mods can use R1 + Up too: one opens its own menu on it and keeps the d-pad from the game while that menu is open, so this menu never sees the Up. Then use the key.",
 	posture_chance = "A badly hurt brain can make an unconscious body stiffen, arms raised in front of the chest. This sets how often that happens before any seizure.",
 	reflex_force = "How hard the hands and legs move in a head reflex. The mod learns the right strength on the first few; raise it if you hardly see it, lower it if limbs fly around.",
 	revive_on = "Experimental. When the game kills someone outright with your shot, the mod can bring them back a moment later: they lie there, then get back up dazed, holding their head or dying on their feet.",
@@ -3714,6 +3850,11 @@ M.MORE = {
 	wound_on = "Each wound makes people weaker: they limp, aim and shoot worse, and slow down. Too many wounds and they give out: down on the ground or passed out.",
 } :: { [string]: string }
 --@END@
+for _, list in { Nl.MORE, Pd.MORE } do
+	for k, more in list do
+		M.MORE[k] = more
+	end
+end
 for g, name in { pi = "Pistol", sm = "SMG", ri = "Rifle", sg = "Shotgun", sn = "Sniper", ot = "Other guns" } do
 	M.MORE[g .. "_head"] = name .. ": how deadly its headshots are. Under 100% more people live through one, and more of them on their feet: dazed, a hand on the head, stumbling off. Over 100% it also kills on the spot more often."
 	M.MORE[g .. "_body"] = name .. ": how much damage its bullets do to the body, arms and legs, on top of the Damage part of the Shots tab. Higher means fewer shots to bring someone down. Presets change this one."
@@ -3824,6 +3965,7 @@ function M.update_capture()
 	M.open_page()
 end
 
+M.NO_KIT = "The menu can't open: VISE's scripts/lib/ui_kit.luau is missing or damaged. Install VISE again."
 function M.toggle()
 	if M.sub ~= nil and UI ~= nil and UI.is_open(M.sub) then
 		-- a box from the menu is open: the menu key closes it (and the menu stays closed)
@@ -3836,7 +3978,7 @@ function M.toggle()
 	if M.page ~= nil and UI ~= nil then
 		UI.toggle_open(M.page)
 	else
-		note("The menu didn't load; see vise.log")
+		note(M.NO_KIT)
 	end
 end
 
@@ -3911,7 +4053,7 @@ function M.info_text(id: string): string
 	elseif id == "weapon" then
 		return string.format("%s 0x%08X", S.weapon_cls, S.weapon)
 	elseif id == "gun" then
-		return if S.weapon_cls == "gun" and S.gun ~= nil then GUN_NAMES[S.gun] else "no gun"
+		return if S.weapon_cls == "gun" and S.gun ~= nil then Nl.gun_text(GUN_NAMES[S.gun]) else "no gun"
 	elseif id == "finder" then
 		return if not cfg.nearby_on then "off" elseif Scan.nb_ok then "game list"
 			elseif Scan.nb_off then "old finder" else "testing"
@@ -4259,13 +4401,14 @@ local TABS: { { any } } = {
 		Ch("missions", "In missions", { "Pause the mod", "Spare story people", "Stay on" }, nil, "While a story mission runs. In cutscenes the mod always rests.\n**Pause the mod:** missions play as made.\n**Spare story people:** everyone else reacts."),
 		Hd("Controls"),
 		key_spec,
-		Ch("pad_open", "Pad buttons", { "Off", "R1 + L1 + Up", "R1 + Up" }, nil, "Controller buttons that open this menu. B closes it.\n**R1 + L1 + Up:** hold both, press Up.\n**R1 + Up:** quicker; other mods may use it too."),
+		Ch("pad_open", "Pad: hold", { "Off", "R1 + L1", "R1", "L1", "L2", "R2", "L2 + R2" }, nil, "Hold this on the controller and press the button below: this menu opens. B closes it.\n**R1 + L1:** hold both. L1 opens the weapon wheel too, so it can miss."),
+		Ch("pad_press", "Pad: press", { "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right" }, nil, "What you press while you hold the button above.\n**D-pad Left:** with R1 it opens VISE's own menu too."),
 		Tg("vise_menu", "In VISE menu", "These settings in VISE's overlay too (Insert): the game runs on behind it.\n**On:** change them as you watch.\n**Off:** only in this menu."),
 		Tg("menu_pause", "Pause in menu", "Stops the world while this menu is open.\n**On:** nothing happens behind it.\n**Off:** the game runs on."),
 		Tg("menu_pictures", "Game pictures", "Uses the game's own pictures in this menu.\n**On:** the game's look.\n**Off:** simple ones, steadier."),
 		Hd("No limits"),
 		Tg("kill_anyone", "Kill anyone", "People the game protects, god mode too, can be hurt and die.\n**Off:** they get their protection back."),
-		Tg("kill_allies", "Allies too", "Kill anyone also counts people at your side.\n**On:** they can die too.\n**Off:** they stay safe."),
+		Tg("kill_allies", "Allies too", "Kill anyone also counts your partner and your group, when you aim at them.\n**On:** they can die too.\n**Off:** they stay safe."),
 		Tg("guns_anywhere", "Guns anywhere", "A try: keeps your weapon choice on where the game turns it off.\n**On:** it tries.\n**Off:** the game decides."),
 		Hd("Test"),
 		Ch("test_kind", "Test", Lab.TESTS, nil, "Pick a reaction, aim and select Run test. In gameplay, hold Ctrl and Shift, then tap T."),
@@ -4362,6 +4505,11 @@ local TABS: { { any } } = {
 	{ "Guns", {
 		Tg("guns_on", "Gun settings", "Each kind of gun hits in its own way, set below.\n**On:** per gun.\n**Off:** all guns the same."),
 		In("gun", "In your hand"),
+		Hd("Non-lethal"),
+		Tg("rub_on", "Rubber bullets", "The game's rubber ammo hurts and knocks out.\n**On:** nobody dies of it.\n**Off:** it kills like real bullets."),
+		Sl("rub_min", "Hits min", 1, 20, 1, "%.0f", "Fewest rubber bullets to knock someone out.\n**Left:** out at once.\n**Right:** takes a lot."),
+		Sl("rub_max", "Hits max", 1, 20, 1, "%.0f", "Most rubber bullets to knock someone out.\n**Left:** quick knockouts.\n**Right:** they last."),
+		Pc("rub_head", "Head: out cold", "How often a rubber bullet to the head knocks them out at once.\n**Left:** dazed instead.\n**Right:** always."),
 		Hd("Pistol"),
 		Sl("pi_head", "Headshot", 0, 300, 10, "%.0f%%", "Pistol: how deadly a headshot is. 100% is normal.\n**Left:** more live.\n**Right:** more die.", 100),
 		Sl("pi_body", "Body damage", 0, 300, 10, "%.0f%%", "Pistol: bullet damage to the body. 100% is normal.\n**Left:** more shots.\n**Right:** fewer shots.", 100),
@@ -5243,111 +5391,8 @@ if UI ~= nil then
 		log("the menu failed to build: " .. tostring(err))
 	end
 end
--------------------------------------------------------------------------------------------------
--- The controller (Main > Pad buttons) and the second menu (Main > In VISE menu)
--------------------------------------------------------------------------------------------------
--- Pad buttons: held together, they open the menu (B closes it). Read through the menu kit, so any
--- pad the game reads works, PlayStation pads too.
-Pd.COMBOS = { { "RB", "LB", "DPAD_UP" }, { "RB", "DPAD_UP" } } -- pad_open 2 and 3 (1: off)
 
-Pd.told = false
-
--- once a session, into vise.log: what VISE's own pad read sees of the controller
-function Pd.tell()
-	Pd.told = true
-	local vi = vise.input
-	local function ask(f: any): string
-		if f == nil then
-			return "-"
-		end
-		local ok, v = pcall(f)
-		return if ok then tostring(v) else "-"
-	end
-	log("VISE's own pad read: backend " .. ask(vi.pad_backend) .. ", connected " .. ask(vi.pad_connected)
-		.. ", type " .. ask(vi.pad_type) .. ", name " .. ask(vi.pad_name))
-end
-
-function Pd.tick()
-	if not Pd.told then
-		Pd.tell()
-	end
-	local combo = Pd.COMBOS[cfg.pad_open - 1]
-	local inp = UI ~= nil and UI.input
-	if combo == nil or not inp or M.capturing or M.page == nil then
-		return
-	end
-	local ok, hit = pcall(inp.combo, "ae_pad" .. cfg.pad_open, nil, combo)
-	if ok and hit and not UI.is_open(M.page) then
-		M.toggle()
-	end
-end
-
--- What the controller sent while the menu was open, written into vise.log when it closes: which of
--- the game's menu controls fired (the menu reads these), and what VISE's own pad read saw. A d-pad
--- that never shows up here never reached the game.
-Pd.FAM = {
-	{ "up", 0x911CB09E, 0x0DC15ADD, 0x6319DB71 },
-	{ "down", 0x4403F97F, 0xB1DA5574, 0x05CA7C52 },
-	{ "left", 0xAD7FCC5B, 0x1AF81D9E, 0xA65EBAB4 },
-	{ "right", 0x65F9EC5B, 0x82A9B758, 0xDEB34313 },
-	{ "A", 0x43DBF61F, 0x37933367, 0xC7B5340A },
-	Pd.BACK,
-	{ "LB", 0xCBD5B26E, 0xE624C062, 0xE885EF16 },
-	{ "RB", 0x110AD1D2, 0x91E9231C, 0x17BEC168 },
-}
-Pd.WAY = { "menu", "pad", "front" }
-Pd.XIN = { "DPAD_UP", "DPAD_DOWN", "A", "B" }
-Pd.got = {} :: { [string]: number }
-Pd.was = false
-Pd.open_t = 0
-
-function Pd.watch()
-	for _, f in Pd.FAM do
-		for j = 2, 4 do
-			local ok, on = call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, f[j])
-			if ok and on == true then
-				local k = f[1] .. "/" .. Pd.WAY[j - 1]
-				Pd.got[k] = (Pd.got[k] or 0) + 1
-			end
-		end
-	end
-	local pin = vise.input.pad_is_down
-	if pin ~= nil then
-		for _, b in Pd.XIN do
-			local ok, on = pcall(pin, b)
-			if ok and on == true then
-				local k = "xinput " .. b
-				Pd.got[k] = (Pd.got[k] or 0) + 1
-			end
-		end
-	end
-end
-
-function Pd.report()
-	local parts = {}
-	for k, n in Pd.got do
-		table.insert(parts, k .. " " .. n)
-	end
-	table.sort(parts)
-	log(string.format("controller in the menu (%.0f s, ticks held; the keyboard counts too): %s", S.real - Pd.open_t,
-		if #parts > 0 then table.concat(parts, ", ") else "nothing came through"))
-	table.clear(Pd.got)
-end
-
--- once a tick, after the menu's own tick (only with Log hits on)
-function Pd.menu(open: boolean)
-	if open and cfg.log_hits then
-		if not Pd.was then
-			Pd.open_t = S.real
-			Pd.was = true
-		end
-		Pd.watch()
-	elseif Pd.was then
-		Pd.was = false
-		Pd.report()
-	end
-end
-
+-- The controller (Main > Pad: hold, Pad: press) is in lib/agiis_euphoria_compat.luau.
 -------------------------------------------------------------------------------------------------
 -- The same settings in VISE's overlay (VISE's own key opens it: Insert as standard). The game runs
 -- on behind it, so a change shows at once. VISE draws it outside the game's script tick, so nothing
@@ -5657,6 +5702,10 @@ local function world_update()
 	if M.paused then
 		return -- the world waits, and so do the people in it
 	end
+	local own = S.tracked[S.player]
+	if own then
+		T.forget(own, true, "idle") -- you switched to someone the mod was watching
+	end
 	T.sweep_holds()
 	T.sweep_counted()
 	local okg, errg = pcall(Rl.guns)
@@ -5670,6 +5719,7 @@ local function world_update()
 	if cam then
 		Scan.crosshair(cx, cy, cz, fx, fy, fz)
 		Scan.far(cx, cy, cz, fx, fy, fz)
+		if S.nl == "rubber" then Nl.aim(cx, cy, cz, fx, fy, fz) end
 	end
 	Scan.melee()
 	local okn, listed = pcall(Scan.nearby)
@@ -5742,7 +5792,7 @@ local function world_update()
 	end
 end
 
-vise.on_tick(function(dt)
+local function beat(dt: number?)
 	local step = if type(dt) == "number" and dt > 0 then math.min(dt, 0.5) else (1 / 60)
 	S.real += step
 	rng_state = bit32.bxor(rng_state, math.floor(S.real * 1000) % 65536 + 1)
@@ -5851,8 +5901,9 @@ vise.on_tick(function(dt)
 
 	if S.player and not M.announced then
 		M.announced = true
-		log(string.format("Agii's Euphoria v%s by Agnar ready (menu: %s, Ctrl+Shift+R on/off, Ctrl+Shift+T test)", VERSION,
-			vk_name(cfg.menu_vk)))
+		local keys = vk_name(cfg.menu_vk) .. Pd.text()
+		log(string.format("Agii's Euphoria v%s by Agnar ready (menu: %s, Ctrl+Shift+R on/off, Ctrl+Shift+T test)", VERSION, keys))
+		C.hello(keys, if UI == nil then M.NO_KIT else nil)
 		if upgraded and not pending_save and not save_failed then
 			log(string.format("settings updated to v%s: %d of yours kept, %d old defaults renewed", VERSION,
 				kept_settings, renewed_settings))
@@ -5914,7 +5965,8 @@ vise.on_tick(function(dt)
 	end
 	S.world_acc = 0
 	world_update()
-end)
+end
+C.stand_by(vise.on_tick, beat, release_all)
 
 vise.on_unload(function()
 	pcall(release_all)
@@ -5956,7 +6008,9 @@ end)
 -- On screen: picking the menu key, and short messages
 -------------------------------------------------------------------------------------------------
 vise.ui.on_hud(function()
-	if M.notice_frame == S.real or (M.notice_hud and not M.notice_error and UI.draw.backend() == "game") then return end
+	if M.notice_frame == S.real or (M.notice_hud and not M.notice_error and not C.stalled and UI.draw.backend() == "game") then
+		return
+	end
 	local text = M.notice_text()
 	local popup = S.compat_popup
 	if not text and not (popup and popup.visible) then return end

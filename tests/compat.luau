@@ -15,6 +15,7 @@ local ped=string.rep("a",16)
 local event="agiis_euphoria.compat.v1"
 local detector="agiis_euphoria.detector.v1"
 local installed={installed=true,loaded=true,venues=detectorRows}
+local greet=false -- the start message has its own tests below
 local function start(x,y,z,seed,packet)
     data,callbacks,calls,replies=table.clone(seed or {}),{},{},{}
     local p={x=x,y=y,z=z,nx=x+1,ny=y,nz=z,hp=960,mx=960,live=true,target=true,playerKnown=true}
@@ -54,6 +55,7 @@ local function start(x,y,z,seed,packet)
         return #p.toasts
     end}
     local a=boot()
+    if not greet then a.C.hello=ignore end
     if packet~=false then callbacks[detector](packet or installed) end
     a.cfg.tough_on=false
     a.cfg.kill_anyone,a.cfg.kill_allies,a.cfg.guns_anywhere=true,true,true
@@ -653,4 +655,40 @@ do
     check("A mission check that fails doesn't stop the mod",not a.C.mode and a.S.tracked[ped]~=nil)
 end
 vise.story=nil
+do -- The start message. This suite has no menu kit, so it's the one that says why the menu can't open.
+    greet=true
+    local none={installed=false,loaded=false,venues=""}
+    local a,p=start(5,6,7,nil,none)
+    overlay(p)
+    p.loading=true
+    tick(40)
+    check("The start message waits until you're in the game",not a.S.compat_popup)
+    p.loading=false
+    tick(18)
+    local s=a.S.compat_popup
+    check("Without VISE's menu files it says so, and what to do",s and s.tone=="off" and string.find(s.detail,"ui_kit.luau is missing",1,true)
+        and string.find(s.detail,"Install VISE again",1,true))
+    tick(60)
+    check("It goes away",not a.S.compat_popup)
+    tick(200)
+    check("And doesn't come back",not a.S.compat_popup and #p.toasts==0)
+    a,p=start(-1169,1236,4)
+    overlay(p)
+    tick(18)
+    check("Fight Club's message comes first",a.S.compat_popup and a.S.compat_popup.title=="Fight Club compatibility detected")
+    tick(58)
+    check("And then what's wrong with the menu",a.S.compat_popup and a.S.compat_popup.title=="Agii's Euphoria")
+    a,p=start(-1169,1236,4,nil,none)
+    overlay(p)
+    p.loading=true
+    tick(5)
+    callbacks[detector](installed)
+    p.loading=false
+    tick(18)
+    local first=a.S.compat_popup and a.S.compat_popup.title
+    tick(58)
+    check("Fight Club can't push that message away",first=="Agii's Euphoria"
+        and a.S.compat_popup and a.S.compat_popup.title=="Fight Club compatibility detected")
+    greet=false
+end
 print(passed,"compatibility checks passed")

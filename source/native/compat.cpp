@@ -14,7 +14,7 @@ namespace {
 namespace fs = std::filesystem;
 constexpr char kEvent[] = "agiis_euphoria.detector.v1";
 constexpr wchar_t kFightClub[] = L"fight_club.dll";
-constexpr char kVersion[] = "7.5.7";
+constexpr char kVersion[] = "7.6.0";
 constexpr size_t kEventLimit = 16384;
 
 const vise_host_api_v1* api = nullptr;

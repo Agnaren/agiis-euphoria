@@ -1,4 +1,4 @@
-Agii's Euphoria v7.5.7 for GTA VI
+Agii's Euphoria v7.6.0 for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
@@ -7,7 +7,8 @@ https://github.com/Agnaren/agiis-euphoria
 INSTALL OR UPDATE
 
 Use VISE 0.9.0 or newer for Windows x64, including the scripts/lib folder that
-comes with it. Fight Club VI is optional.
+comes with it. This version is checked with 0.9.0 and 0.9.10.
+Fight Club VI is optional.
 
 1. Close the game. If updating, back up your existing Agii files and
    scripts/.data/agiis_euphoria.json outside the game folder.
@@ -20,7 +21,7 @@ comes with it. Fight Club VI is optional.
    scripts/lib/agiis_euphoria_compat.luau
    plugins/AgiisCompatibility.asi
 
-3. Start the game and press F1 or R1 + L1 + Up.
+3. Start the game and press F1. On a controller, hold R1 and press D-pad Up.
 
 The two libraries are required even if you do not use Fight Club.
 AgiisCompatibility.asi detects Fight Club and keeps your saves as files.
@@ -29,7 +30,8 @@ Leave the VISE file size limit alone.
 
 CONTROLS
 
-F1 or R1 + L1 + Up opens the menu. Change these in Main.
+F1 opens the menu. On a controller, hold R1 and press D-pad Up. You can pick
+another key or other buttons in Main: Menu key, Pad: hold and Pad: press.
 Use the arrow keys or D-pad to move. Press Enter or A to choose.
 Use Q and E or the shoulder buttons to change tabs. Space shows more
 information where available. Backspace or B closes the menu.
@@ -37,7 +39,49 @@ Ctrl+Shift+R switches the mod on or off.
 Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
 Pressing B or closing the menu cancels any pending shortcut.
 
-NEW IN 7.5.7
+NEW IN 7.6.0
+
+- Nobody is invincible. Fire, explosions and bullets from other people hardly
+  hurt the people the mod watches. Now they count in full. If an error stops
+  the mod, it lets everyone go and starts again by itself.
+- The mod leaves your partner and the people in your group alone. With Kill
+  anyone and Allies too both on, the one you aim at can be hurt and die.
+- The mod waits while you hold someone, someone holds you, or you drag or
+  carry someone. Shoot someone you hold: they bleed, but stay in the hold.
+- When you're in the game, a green message says that the mod is ready and which
+  button opens the menu. If a file is missing, a message says which one.
+- Rubber bullets don't kill any more. The mod treated the game's rubber ammo
+  like real bullets. Now it sees when it's loaded, and nobody bleeds or dies
+  of it. The guns that take it are the Scorpio Nipper .38, Girardi ES9, Klose
+  K17, Duke 556, Moreland 850 and Laird 350.
+- People flinch, lose their breath, buckle, drop their gun or run off. After 3
+  to 6 pistol hits to the body they're out cold. One to the head often does it
+  at once.
+- The last hit is the game's own knockout, with its yellow hit marker.
+- New on the Guns tab: Rubber bullets, on from the start. Hits min, Hits max
+  and Head: out cold set how much people take.
+- The stun gun leaves no wound and no blood any more.
+- On a controller, hold R1 and press D-pad Up to open the menu. The old way,
+  R1 + L1 + Up, didn't always work. Main > Pad: hold and Pad: press let you pick
+  your own buttons, like L2 and D-pad Up.
+
+TRY IT
+
+In free roam, aim at someone, open F1 > Main, pick a reaction under Test and
+select Run test.
+
+- Head shot and Concussion. The hand goes up to the head and stays there.
+- Frozen. The hand rises from the wound and goes back, and the eyes follow.
+- Buckle. One hand on the wound, the other arm swings out for balance.
+- Arms up. One arm starts a little before the other, then both relax.
+- Rubber body and Rubber head. One rubber bullet.
+- Cover face. Both hands guard the face (Ground fight has to be on).
+- Brace. Try it near a wall or a parked car.
+
+If a shot still does nothing, turn on Main > Log hits, try again and send
+vise.log with your report.
+
+ALSO INCLUDED FROM 7.5.7
 
 - Headshots kill again. A mistake in 7.5.6 left some people alive after any
   number of them. Some still live through the first, few through the second,
@@ -49,21 +93,6 @@ NEW IN 7.5.7
   you picked yourself and your named saves stay. See Fights > Punches min.
 - Better fist fights: Off is really off. Punches, holds and knockouts work as
   they do without the mod, and the mod only adds the blood.
-
-TRY IT
-
-In free roam, aim at someone, open F1 > Main, pick a reaction under Test and
-select Run test.
-
-- Head shot and Concussion. The hand goes up to the head and stays there.
-- Frozen. The hand rises from the wound and goes back, and the eyes follow.
-- Buckle. One hand on the wound, the other arm swings out for balance.
-- Arms up. One arm starts a little before the other, then both relax.
-- Cover face. Both hands guard the face (Ground fight has to be on).
-- Brace. Try it near a wall or a parked car.
-
-If a shot still does nothing, turn on Main > Log hits, try again and send
-vise.log with your report.
 
 ALSO INCLUDED FROM 7.5.6
 
@@ -119,8 +148,9 @@ ALSO INCLUDED FROM 7.5.3
 - A completed finish keeps the opponent down while Agii tracks them.
   Fights > Mounted fatal chance starts at 10% and applies once at the end.
   Set it to 0% if you only want knockouts.
-- Standard uses 46% body shot damage and 38% arm and leg damage. Select
-  Shots > Standard shot damage to change just those two settings.
+- Standard uses 46% body shot damage and 38% arm and leg damage. Shots >
+  Standard shot damage puts those two back, and every gun's Body damage.
+  Your other settings stay.
 
 SETTINGS AND SAVES
 
@@ -150,9 +180,23 @@ If the mod seems off, look at the Euphoria row in F1 > Main. It says Paused
 during missions and cutscenes. If it says that while you just walk around, set
 Main > In missions to Stay on and let us know.
 
-If F1 does nothing, check vise.log for "Agii's Euphoria v7.5.7" and
-"agiis_euphoria". If a library is missing or mismatched, copy all four
-files again from the same ZIP. Check Main > Menu key if you rebound F1.
+If F1 does nothing, look for the message "Agii's Euphoria is ready" a few
+seconds after you're in the game.
+- You see it: the mod runs. Many laptops need Fn + F1. On a controller, hold R1
+  and press D-pad Up. If it names another key, that's the one set in Main.
+- You see an amber message: it says what's wrong, like a file that is missing.
+- You see nothing: the mod isn't running. Close the game and check these.
+  1. vise_core.dll is in the game folder and vise-luau.asi in its plugins
+     folder. If that one is gone, look under Protection history in Windows
+     Security. Get the newest VISE, and only from its own page:
+     https://github.com/letilav0/VISE/releases
+  2. All four Agii files are in the folder with vise_core.dll, not in a folder
+     inside it like scripts/scripts.
+  3. If you use a launcher, VISE and agiis_euphoria are switched on in it.
+  4. vise.log gets new lines each time you play. If it doesn't, another mod
+     pack or loader has probably replaced VISE's xinput1_4.dll.
+Still nothing? Send us vise.log and say if you saw a message.
+
 If the menu flickers, try tick_hz = 240 in vise.ini.
 
 If Fight Club is installed, Main should show Auto. If it shows Default
@@ -167,6 +211,7 @@ mods/AgiisEuphoria holds only copies of your settings and saves.
 CREDITS
 
 Made by Agnar, with some help from Claude.
+Thanks to Boben and YEX for reporting problems fixed in 7.6.0.
 Thanks to Ddsuave, joykrissa and ViceLord for reporting what 7.5.6 fixes.
 Thanks to KaptenJ4F for reporting the missed shots and the raised arm.
 Thanks to Dual_Elites for reporting the Xbox B button issue.

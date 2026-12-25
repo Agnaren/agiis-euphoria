@@ -307,4 +307,61 @@ do
     a.U.ped(a.S.tracked[n])
     check("Nor is one from seconds ago",a.S.tracked[n].state=="watch" and not p.rec[n])
 end
+
+-- Your partner and your group (7.6): "breaks partner a.i because they get affected by the mod too" --------
+do
+    local MATE=id(50)
+    local a,p=start()
+    replies["PLAYER::_IS_SWITCH_PARTNER_ACTIVE"]=function()return p.duo==true end
+    replies["PLAYER::_GET_PARTNER_PED"]=function()return MATE end
+    local function wait(seconds)
+        for _=1,seconds*20 do
+            a.S.now+=0.05 a.S.real+=0.05
+            local t=a.S.tracked[MATE]
+            if t then a.U.ped(t) end
+        end
+    end
+    local function look() a.Scan.on_h,a.Scan.on_t=MATE,a.S.now a.T.track(MATE,true) end
+    p.duo=true
+    wait(3)
+    look()
+    check("Your partner is never watched, not even when you aim at them",not a.S.tracked[MATE] and not p.hp[MATE] and not p.mx[MATE])
+    p.duo=false
+    wait(6)
+    a.T.track(MATE)
+    check("With nobody at your side they are like anyone",a.S.tracked[MATE]~=nil and p.mx[MATE]==100200)
+    p.duo=true
+    wait(4)
+    check("Someone who joins you is let go, with their own health",not a.S.tracked[MATE] and p.hp[MATE]==200 and p.mx[MATE]==200)
+    wait(6)
+    a.T.track(MATE)
+    check("And stays left alone",not a.S.tracked[MATE] and p.mx[MATE]==200)
+    p.duo,p.ally=false,true
+    wait(6)
+    a.T.track(MATE)
+    check("The people in your group too",not a.S.tracked[MATE] and p.mx[MATE]==200)
+    p.duo,p.ally=true,false
+    a.cfg.kill_anyone,a.cfg.kill_allies=true,true
+    wait(6)
+    a.T.track(MATE)
+    check("With Kill anyone and Allies too they are still left alone while you don't aim at them",not a.S.tracked[MATE])
+    wait(1)
+    look()
+    check("Aim at them and they count",a.S.tracked[MATE]~=nil)
+    wait(8)
+    check("Look away without a shot and they are let go again",not a.S.tracked[MATE] and p.mx[MATE]==200)
+    wait(1)
+    look()
+    p.hp[MATE]-=40 p.rec[MATE]=true a.S.shot_t=a.S.now
+    wait(10)
+    check("Shoot them and they stay in it",a.S.tracked[MATE]~=nil and a.S.tracked[MATE].by_player)
+end
+do -- what your partner and others shoot
+    local a,p,t=start()
+    p.hp[h]-=40
+    p.run(0.1)
+    check("Someone else's bullet does all of its damage",a.S.tracked[h]==t and p.hp[h]-t.buffer==160)
+    for _=1,10 do if p.hp[h]>0 then p.hp[h]-=40 p.run(1) end end
+    check("And in the end they die of it",p.hp[h]<=0)
+end
 print(passed,"hit and protection checks passed")
