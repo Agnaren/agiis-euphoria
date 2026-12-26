@@ -5,42 +5,48 @@
 Made by **Agnar**, with some help from Claude.
 
 People react to bullets, punches and cars like people: they stagger, grab their wounds, freeze in
-shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. Fist
-fights last long and end in knockouts and concussions.
+shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. In a
+fist fight they hit back, get up again and end up out cold or concussed.
+
+## New in 7.6.3
+
+- **People react to your shots again:** it could take minutes until Agii noticed anyone. Now it watches
+  the people near you within a second, and whoever you aim at further away.
+- **Better fist fights:** a knockout takes 10 to 15 punches to the head on Standard and 15 to 22 on
+  Brutal. Take someone down, and they stay there for a few seconds, so you can keep hitting.
+- **Hurt people look hurt:** nobody strolls off after a beating or a bullet. They limp, stumble and
+  hold what hurts, or they come back at you.
+- **Headshots kill more often:** with a pistol, the first one kills about 4 in 5 people on Standard
+  and 2 in 3 on Brutal, and the second always. A shotgun kills with the first.
+- **Up again, and down again:** someone dying of a headshot gets up with a hand on the head, screaming
+  and dripping blood, staggers a few steps and passes out. After a few times they stay down, have a
+  last seizure and die. The **Shots** tab sets how often.
 
 ## New in 7.6.0
 
-- **Nobody is invincible:** fire, explosions and bullets from other people hardly hurt the people
-  Agii watches. Now they count in full. If an error stops the mod, it lets everyone go and starts
-  again.
+- **Nobody is invincible:** fire, explosions and bullets from other people count in full. If an error
+  stops the mod, it lets everyone go and starts again.
 - **Your partner and your group are left alone,** so they fight and follow you the way they should.
 - **Grabs, clinches and carrying:** Agii waits until you let go. Someone you shoot while you hold them
   bleeds, but stays in the hold.
-- **A green message says when the mod is ready** and which button opens the menu.
 - **Rubber bullets don't kill any more:** load the game's rubber ammo and people flinch, lose their
-  breath, buckle and end up out cold, but nobody bleeds or dies of it.
-- **Guns > Rubber bullets** is the switch for it, on from the start. **Hits min**, **Hits max** and
-  **Head: out cold** set how much people take.
-- **On a controller, R1 + D-pad Up opens the menu.** The old way, R1 + L1 + Up, didn't always work.
-  Pick your own buttons with **Main > Pad: hold** and **Pad: press**.
+  breath, buckle and end up out cold, but nobody bleeds or dies of it. See **Guns > Rubber bullets**.
+- **On a controller, R1 + D-pad Up opens the menu.** Pick your own buttons with **Main > Pad: hold**
+  and **Pad: press**. A green message says when the mod is ready.
 
-## New in 7.5.7 and 7.5.6
+## Also new since 7.5.6
 
-- **Headshots kill:** some live through the first, few through the second, and the third always
-  kills. **Shots > Headshots to kill** changes that.
-- **Real knockouts:** the last punch is the game's own knockout, with its yellow hit marker. Choking
-  someone out works too, also in the middle of a fight.
-- **Fist fights that last:** 12 to 20 punches to the head on Standard, 22 to 34 on Brutal. People get
-  back up and hit back. **Better fist fights: Off** gives you the game's own fight.
 - **They stay down, and they stay hurt:** people who get up walk off slow and wobbly, with a hand on
   the wound or on their head.
 - **Blood trail:** a beaten face keeps dripping when you stop hitting, so someone who walks off
   leaves a trail.
+- **Holds work like in the game:** choke someone out, also in the middle of a fight. **Better fist
+  fights: Off** gives you the game's own fight.
 - **Bodies lie still:** no more spinning or sliding off after they die.
 - **Missions and cutscenes:** Agii rests while they run, so they play the way they were made.
 - **Your saves are files:** send one to a friend, or put theirs in the folder.
 
-Want to see it right away? Open **F1 > Main > Test**, pick **Head shot**, **Concussion**,
+Want to see it right away? Open **F1 > Main > Test**, pick **Up and down**, **Concussion**,
 **Rubber body** or **Brace**, aim at someone and choose **Run test**.
 
 ## Fight Club Compatibility
@@ -55,9 +61,9 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 
 ## What it does
 
-- **Shots:** head, neck, heart, chest, belly, spine, arms and legs all play out differently. Many
-  live through a first headshot: dazed, stumbling, seizing or crawling. Every wound makes it worse:
-  a limp, a worse aim, groaning, until they go down or pass out.
+- **Shots:** head, neck, heart, chest, belly, spine, arms and legs all play out differently. Some
+  live through a first headshot: dazed, stumbling, seizing, or getting up again and again until they
+  can't. Every wound makes it worse: a limp, a worse aim, groaning, until they go down or pass out.
 - **Guns:** pistols, SMGs, rifles, shotguns and snipers each have their own deadliness, damage,
   knockdown and bleeding.
 - **Rubber bullets:** the game's rubber ammo hurts and knocks out, and people wake up sore. The stun
@@ -67,10 +73,10 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
   it, hold themselves up a moment, slide down and sit there dying. Works at any range.
 - **Panic and shock:** someone you shoot may run off screaming, drop the gun and charge at you,
   wander off crying for help, or freeze with a hand on the wound.
-- **Fist fights:** long fights, fighter types, stamina, jelly legs, sucker punches, grabbing a car or
-  a wall, giving up, round two, a beaten face that drips.
-- **Knockouts:** the game's own, with its yellow hit marker, and Agii plays them out: the arms rise
-  slowly and lock stiff, then a seizure, then still. Many wake up later and walk around hurt.
+- **Fist fights:** fighter types, stamina, jelly legs, sucker punches, grabbing a car or a wall,
+  giving up, round two, a beaten face that drips.
+- **Knockouts:** the arms rise slowly and lock stiff, then a seizure, then still. Many wake up later
+  and walk around hurt. The game's own knockouts, with the yellow hit marker, play out the same way.
 - **Head reflex:** a head hit makes the hands snap to the head, even on the dying and the just-killed.
 - **Blood:** wounds bleed, drip as people move, and people bleed out. Blood on the ground is kept
   light so the game runs well on any PC (turn it up in the Blood tab).
@@ -96,7 +102,7 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.6.0.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.6.3.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
@@ -191,10 +197,9 @@ one-way request with no acknowledgement. The built-in venues need no events.
 
 ## Switching Euphoria off and on
 
-**Ctrl+Shift+R** or **F1 > Main > Mod on** releases the people Euphoria is
-tracking. After switching back on, those NPCs stay excluded nearby. Once
-Euphoria sees you more than 60 metres apart, they can be tracked again.
-New NPCs can be tracked immediately.
+**Ctrl+Shift+R** or **F1 > Main > Mod on** lets everyone go, with their own
+health. After switching back on, the people around you are watched again within
+a few seconds.
 
 If an NPC's maximum health changes unexpectedly, or their hidden health
 suddenly drops back to ordinary levels, Euphoria stops processing the change
@@ -217,10 +222,10 @@ damage** sets the two sliders and every gun's body damage back to standard. Choo
 
 In free roam, keep **Better fist fights**, **Ground fight**, **Knockouts**
 and **Fist knockouts** on in Fights. When the game puts you on top of your
-opponent, keep using the attack button (R2). Each sequence needs 8 to 24
-connected punches on Standard and 15 to 40 on Brutal. It follows **Punches
-min** and **Punches max**. Stepping away early or pausing for 2.5 seconds
-ends the sequence. The game controls the animation.
+opponent, keep using the attack button (R2). Each sequence needs 6 to 11
+connected punches on Standard and 9 to 15 on Brutal, fewer when you hit them
+before. It follows **Punches min** and **Punches max**. Stepping away early or
+pausing for 2.5 seconds ends the sequence. The game controls the animation.
 
 Once you land the last hit, the opponent stays down while Agii tracks them,
 even after you walk away. **Fights > Mounted fatal chance** starts at 10%
@@ -264,9 +269,11 @@ re-enabling, live damage, repeated scans and failed writes. Compatibility tests
 replay a Fight Club knockout, check which game calls are allowed, exercise zone
 entry and exit, and check independent requests from different mods.
 Combat tests exercise the damage sliders, mounted poses, interruptions,
-15- and 40-hit finishes, dismounts and health handoffs. Reaction tests play out
+6- and 11-hit finishes, dismounts and health handoffs. Reaction tests play out
 whole fights, knockouts, holds, headshots in every state, rubber bullets, blood trails
-and fresh bodies on a simulated person.
+and fresh bodies on a simulated person. Three more suites check how people are found in a crowd,
+far off and from a car, follow a head wound from the shot to the end, and play
+out takedowns, punches on the ground, shotgun blasts and walking off hurt.
 File tests write, share, rename, damage and delete settings files.
 Notification tests use the installed VISE kit's recorder to check color,
 placement, menu density and controller hints. They also simulate loading

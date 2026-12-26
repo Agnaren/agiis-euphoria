@@ -260,7 +260,7 @@ end
 do
     local counts, early, thrown = {}, 0, 0
     for _ = 1, 24 do
-        local a, w = start({ko_fist_min=22, ko_fist_max=34})
+        local a, w = start({ko_fist_min=10, ko_fist_max=16}) -- Brutal
         w.fights = true
         local n = 0
         while n < 90 do
@@ -279,8 +279,9 @@ do
         table.insert(counts, n)
     end
     table.sort(counts)
-    check(string.format("A fight takes about 25 punches or more, takedowns included (middle: %d)", counts[12]), counts[12] >= 20)
+    check(string.format("A Brutal fight takes about 14 punches, takedowns included (middle: %d)", counts[12]), counts[12] >= 10 and counts[12] <= 19)
     check(string.format("It rarely ends within six (%d of 24)", early), early <= 4)
+    check(string.format("And nobody takes 30 (most: %d)", counts[24]), counts[24] < 30)
     check("The game's own knockout is undone until they are nearly out", thrown == 0)
 end
 do
@@ -456,7 +457,7 @@ do
     lived, dead = 0, 0
     for _ = 1, 20 do if shoot(PUT[1][2], {head_instant=0}, HEAD, 40, 3, 0.1) then dead += 1 end end
     check("Shots right after each other count too", dead == 20)
-    for _ = 1, 20 do if not shoot(PUT[1][2], {head_instant=0}, HEAD, 20, 3, 0) then lived += 1 end end
+    for _ = 1, 20 do if not shoot(PUT[1][2], {head_instant=0, pi_head=0.5}, HEAD, 20, 3, 0) then lived += 1 end end
     check(string.format("One bullet that arrives in parts counts once (%d of 20 live)", lived), lived >= 18)
     local _, _, a = shoot(PUT[1][2], {}, HEAD, 40, 1, 0.5)
     check("The game's headshot damage is left alone", calls["PED::_SET_PED_HEADSHOT_DAMAGE_MULTIPLIER"] == nil and a.cfg.head_mult == nil)
@@ -505,7 +506,7 @@ do
         if t and t.state == "ko" and w.gameKo and t.low then marked += 1 end
     end
     table.sort(counts)
-    check(string.format("A Standard fight takes about 18 punches (middle: %d)", counts[12]), counts[12] >= 13 and counts[12] <= 25)
+    check(string.format("A Standard fight takes about 16 punches, one in three to the body (middle: %d)", counts[12]), counts[12] >= 12 and counts[12] <= 21)
     check(string.format("And ends with the game's own knockout (%d of 24)", marked), marked == 24)
 end
 local function ripe(options)
@@ -520,7 +521,7 @@ do
     local a, w, t = ripe()
     local real = a.T.real(t)
     a.F.ripen(t, true)
-    check("One punch before it, their health sits right above the game's line", t.low and w.hp == math.floor(w.mx/3)+4)
+    check("One punch before it, their health sits right above the game's line", t.low and w.hp == math.floor(w.mx/3)+2)
     check("What they really have left stays the same", a.T.real(t) == real and w.mx == t.owned_max)
     check("And the game may knock them out again", w.flags[242] ~= true)
     w.weapon = PISTOL
@@ -579,7 +580,7 @@ do
     w.run(0.5)
     check("Unless someone else killed them", w.person() == nil and a.T.line_ok == nil)
     a, w, t = ripe()
-    t.ko_frac = 0.85
+    t.ko_frac = 0.82
     w.gameKo = true
     w.hit(HEAD, math.floor(w.hp*2/3))
     check("Nearly out, the game's knockout blow stands", t.state == "ko" and w.gameKo and a.T.real(t) > 0)
@@ -589,6 +590,34 @@ do
     w.gameKo = true
     w.hit(HEAD, math.floor(w.hp*2/3))
     check("With Knockouts off it's a knockout too, not a death", w.person().state == "ko" and w.hp > 0)
+end
+do
+    -- four fifths in, the game's own one-punch knockouts are allowed again
+    local a, w, t = ripe()
+    t.ko_frac = 0.3
+    punch(w, HEAD, 18)
+    check("Halfway through the game's one-punch knockouts are still off", t.ko_frac < 0.8 and w.flags[242] == true and w.flags[272] == true)
+    t.ko_frac = 0.75
+    punch(w, HEAD, 18)
+    check("Three quarters in, still", t.ko_frac > 0.75 and (t.ko_frac >= 0.8 or w.flags[242] == true))
+    t.ko_frac = 0.81
+    punch(w, HEAD, 18)
+    check("Nearly out they're on", t.state ~= "ko" and w.flags[242] ~= true and w.flags[272] ~= true)
+    a, w, t = ripe()
+    a.F.ripen(t, true)
+    w.gameKo = true -- without another blow
+    w.run(0.4)
+    check("At its line the game's knockout can come by itself", t.state == "ko" and a.T.line_ok == true)
+    for i = 1, 5 do
+        local first = a
+        a, w, t = ripe()
+        a.T.line_miss = if i > 1 then first.T.line_miss else 0
+        a.F.ripen(t, true)
+        punch(w, CHEST, 18)
+        w.run(2.5)
+        assert(t.state == "ko", "Knocked out by the mod")
+    end
+    check("Punches to the body prove nothing about that line", a.T.line_ok == nil and a.T.line_miss == 0)
 end
 
 -- Holds end the way they do in the game --------------------------------------------------------------------------------
@@ -691,7 +720,7 @@ do
     mine.Sv.load("New")
     check("The same goes for named saves", first == true and mine.cfg.guard_on == false)
 end
-do -- 7.5.7: a Standard knockout takes 12 to 20 punches, it was 22 to 34 with every preset
+do -- 7.6.3: a knockout takes fewer punches than up to 7.6.0, more than in 7.6.2, by the preset the settings come from
     local a = start()
     local function file(rev, slump, lo, hi)
         local parts, n = {"head_mult=0.05", "head_mult_on=true"}, 2
@@ -710,15 +739,20 @@ do -- 7.5.7: a Standard knockout takes 12 to 20 punches, it was 22 to 34 with ev
         return b.cfg.ko_fist_min.."-"..b.cfg.ko_fist_max, b
     end
     local got, b = fists(1, 40, 22, 34)
-    check("Standard fights get shorter: "..got, got == "12-20" and b.cfg.head_max == 3 and not string.find(data.cfg, "head_mult", 1, true))
-    check("Brutal ones stay long", (fists(1, 75, 22, 34)) == "22-34")
-    check("Cinematic and Realistic get their own", (fists(1, 45, 22, 34)) == "16-26" and (fists(1, 20, 22, 34)) == "8-14")
-    check("A player's own number stays", (fists(1, 40, 22, 60)) == "22-60" and (fists(1, 40, 30, 34)) == "30-34")
-    check("And so does 22 to 34 chosen from now on", (fists(2, 40, 22, 34)) == "22-34")
+    check("Standard fights get shorter: "..got, got == "10-15" and b.cfg.head_max == 2 and not string.find(data.cfg, "head_mult", 1, true))
+    check("Brutal ones stay the longest", (fists(1, 75, 22, 34)) == "15-22" and (fists(3, 75, 22, 34)) == "15-22")
+    check("Cinematic and Realistic get their own", (fists(1, 45, 22, 34)) == "12-18" and (fists(1, 20, 22, 34)) == "7-11")
+    check("The same from 7.5.7 and 7.6.0", (fists(2, 40, 12, 20)) == "10-15" and (fists(3, 45, 16, 26)) == "12-18" and (fists(3, 20, 8, 14)) == "7-11")
+    check("And from 7.6.2", (fists(4, 40, 7, 11)) == "10-15" and (fists(4, 45, 8, 13)) == "12-18" and (fists(4, 20, 5, 8)) == "7-11"
+        and (fists(4, 75, 10, 16)) == "15-22")
+    check("A Standard file with its own sitting time too", (fists(3, 60, 12, 20)) == "10-15" and (fists(4, 60, 7, 11)) == "10-15")
+    check("A player's own number stays", (fists(1, 40, 22, 60)) == "22-60" and (fists(1, 40, 30, 34)) == "30-34" and (fists(3, 40, 8, 14)) == "8-14")
+    check("And so does 22 to 34 chosen since 7.5.7", (fists(3, 40, 22, 34)) == "22-34")
+    check("And 12 to 20 or 7 to 11 chosen from now on", (fists(4, 40, 12, 20)) == "12-20" and (fists(5, 40, 7, 11)) == "7-11")
     for i, p in a.PRESETS do
         a.M.load_preset(i)
         got = a.cfg.ko_fist_min.."-"..a.cfg.ko_fist_max
-        check(p.name.." fights: "..got, got == ({"8-14", "16-26", "22-34"})[i])
+        check(p.name.." fights: "..got, got == ({"7-11", "12-18", "15-22"})[i])
     end
 end
 

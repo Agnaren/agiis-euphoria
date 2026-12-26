@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Combat tracking never owns the visual observers.
-local Compat = {version = "7.6.0"}
+local Compat = {version = "7.6.3"}
 local EVENT = "agiis_euphoria.compat.v1"
 local DETECTOR = "agiis_euphoria.detector.v1"
 
@@ -485,7 +485,1119 @@ local function standBy(ctx)
 	end
 end
 
+-------------------------------------------------------------------------------------------------
+-- Standards that changed. A setting still on the old one takes the new one, once: _r in the stored text says
+-- how many of these changes it has seen. Named saves too. A number someone picked themselves stays.
+-------------------------------------------------------------------------------------------------
+local RENEWED = {
+	-- 1: v7.5.6
+	{ hit_flinch_chance = { 0.6 }, sucker_chance = { 0.3 }, give_up = { 0.5 }, drip_hits = { 14 }, drip_max = { 6, 12 },
+		trail_max = { 10 },
+		guard_on = { false } }, -- up to v7.5.4 that was "Damage test", an experiment; Block criticals took over its name
+	{}, -- 2: v7.5.7, the punches (below)
+	{}, -- 3: v7.6.0, the controller (below)
+	-- 4: v7.6.2: a body punch counts, a beaten face bleeds and drips sooner, every hit gets a flinch
+	{ ko_body = { 0.15 }, face_from = { 6 }, drip_hits = { 10 }, hit_flinch_chance = { 0.9 } },
+	-- 5: v7.6.3: fewer fights end early
+	{ sucker_chance = { 0.1 }, daze_at = { 0.7 }, daze_fight = { 0.4 } },
+}
+-- how many punches to the head a knockout takes, by the preset the settings come from (slump_s tells which):
+-- v7.5.7's, v7.6.2's (too short), and today's in between. Up to v7.5.6 it was 22 to 34 with every preset.
+local FISTS = {
+	[20] = { 8, 14, 5, 8, 7, 11 }, [40] = { 12, 20, 7, 11, 10, 15 }, [45] = { 16, 26, 8, 13, 12, 18 },
+	[75] = { 22, 34, 10, 16, 15, 22 },
+}
+
+-- Shots to the head, by preset (slump_s again; Standard has the defaults). Since v7.6.2 far fewer live through the
+-- first one, and most of those who do keep getting up until they die of it. The presets take these numbers from here.
+-- (v7.6.3: Standard kills more often, and a shotgun always does.)
+Compat.HEADS = {
+	[20] = { head_fatal_chance = 0.8, head_max = 2, hs_again = 0.6, hs_ups_min = 1, hs_ups_max = 2, hs_out_min_s = 5,
+		hs_out_max_s = 10, pi_head = 1.4, sm_head = 1.4, ri_head = 1.8, sg_head = 2.5, ot_head = 1.5 },
+	[40] = {},
+	[45] = { head_fatal_chance = 0.5, head_max = 3, hs_again = 1.0, hs_ups_min = 2, hs_ups_max = 4, hs_out_min_s = 3,
+		hs_out_max_s = 6, pi_head = 0.6, sm_head = 0.7, ri_head = 1.0, sg_head = 2.0, ot_head = 0.8 },
+	[75] = { head_fatal_chance = 1.0, head_max = 2, hs_again = 1.0, hs_ups_min = 2, hs_ups_max = 5, hs_out_min_s = 5,
+		hs_out_max_s = 10, pi_head = 1.2, sm_head = 1.2, ri_head = 1.5, sg_head = 2.4, ot_head = 1.2 },
+}
+-- what they were before v7.6.2: Instant death, Dies later, Headshots to kill, and each gun's Headshot (Brutal had its own)
+local HEADS_WAS = {
+	[20] = { head_instant = 0.5, head_fatal_chance = 0.6, head_max = 3 },
+	[40] = { head_instant = 0.1, head_fatal_chance = 0.45, head_max = 3 },
+	[45] = { head_instant = 0.2, head_fatal_chance = 0.3, head_max = 3 },
+	[75] = { head_instant = 0.05, head_fatal_chance = 0.45, head_max = 3 },
+}
+local GUNS_WAS = { pi_head = { 0.8, 0.5 }, sm_head = { 0.9, 0.6 }, ri_head = { 1.2, 0.9 }, sg_head = { 1.5, 1.2 },
+	ot_head = { 1.0, 0.7 } }
+-- and in v7.6.2, where v7.6.3 changed them
+local HEADS_762 = {
+	[20] = { sg_head = 2.0 }, [45] = { sg_head = 1.3 }, [75] = { sg_head = 1.8 },
+	[40] = { head_max = 3, pi_head = 0.8, sm_head = 0.9, ri_head = 1.2, sg_head = 1.5, ot_head = 1.0 },
+}
+-- the shotgun's Body damage before v7.6.3, and now
+local SHOTGUN_WAS = { [20] = 2.2, [40] = 1.3, [45] = 1.4, [75] = 1.1 }
+Compat.SHOTGUN = { [20] = 2.6, [40] = 1.6, [45] = 1.7, [75] = 1.4 }
+
+local function same(a, b): boolean
+	return if type(a) == "number" and type(b) == "number" then math.abs(a - b) < 1e-6 else a == b
+end
+
+-- values: the settings read (changed here). in_use: the ones in use, not a named save. Returns how many changed.
+function Compat.renew(values: { [string]: any }, rev: number?, in_use: boolean, defaults: { [string]: any }): number
+	local n, seen = 0, rev or 0
+	local function pair(a: string, b: string, was: { number }, to: { number }): boolean
+		if same(values[a], was[1]) and same(values[b], was[2]) then
+			values[a], values[b] = to[1], to[2]
+			n += 2
+			return true
+		end
+		return false
+	end
+	-- a number still on its old standard goes to the new one; one that isn't there had the old one, too
+	local function move(k: string, old: { any }, to: any)
+		local v = values[k]
+		for _, o in old do
+			if (v == nil or same(v, o)) and not same(v, to) then
+				values[k] = to
+				n += 1
+				return
+			end
+		end
+	end
+	local f = FISTS[values.slump_s]
+	local function fists(from: number)
+		for _, g in { f or FISTS[40], if f == nil then FISTS[75] else nil } do
+			if pair("ko_fist_min", "ko_fist_max", { g[from], g[from + 1] }, { g[5], g[6] }) then
+				return
+			end
+		end
+	end
+	if seen < 4 then
+		-- the shots to the head: only numbers still on that preset's old ones. With an Instant death of their own,
+		-- the guns stay as they are, too.
+		local kind = if same(values.head_instant, 0.05) then 75 elseif HEADS_WAS[values.slump_s] then values.slump_s else 40
+		local was, now = HEADS_WAS[kind], Compat.HEADS[kind]
+		local own = values.head_instant ~= nil and not same(values.head_instant, was.head_instant)
+		if seen < 2 then
+			-- the long fights of before v7.5.7: a save from then was made to have them
+			local g = f or FISTS[if in_use then 40 else 75]
+			pair("ko_fist_min", "ko_fist_max", { 22, 34 }, { g[5], g[6] })
+		else
+			fists(1)
+		end
+		pair("body_hits_min", "body_hits_max", { 35, 50 }, { defaults.body_hits_min, defaults.body_hits_max })
+		for k, old in was do
+			move(k, { old }, if now[k] ~= nil then now[k] else defaults[k])
+		end
+		if not own then
+			for k, guns in GUNS_WAS do
+				move(k, if kind == 75 then guns else { guns[1] }, if now[k] ~= nil then now[k] else defaults[k])
+			end
+		end
+		for k, to in now do
+			if was[k] == nil and GUNS_WAS[k] == nil then
+				move(k, { defaults[k] }, to) -- new in v7.6.2
+			end
+		end
+	elseif seen == 4 then
+		fists(3)
+		local kind = if HEADS_762[values.slump_s] then values.slump_s else 40
+		if same(values.head_instant, defaults.head_instant) then
+			for k, old in HEADS_762[kind] do
+				local to = Compat.HEADS[kind][k]
+				move(k, { old }, if to ~= nil then to else defaults[k])
+			end
+		end
+	end
+	if seen < 5 then
+		local kind = if SHOTGUN_WAS[values.slump_s] then values.slump_s else 40
+		move("sg_body", { SHOTGUN_WAS[kind] }, Compat.SHOTGUN[kind])
+	end
+	-- v7.6.0: it was R1 + L1 and Up, which often didn't work (L1 opens the weapon wheel too)
+	if in_use and seen < 3 and same(values.pad_open, 2) then
+		values.pad_open = defaults.pad_open
+		n += 1
+	end
+	for r = seen + 1, #RENEWED do
+		for k, olds in RENEWED[r] do
+			for _, old in olds do
+				if same(values[k], old) and not same(old, defaults[k]) then
+					values[k] = defaults[k]
+					n += 1
+					break
+				end
+			end
+		end
+	end
+	return n
+end
+
+-------------------------------------------------------------------------------------------------
+-- Shot in the head, dying of it, and not staying down (state "fade"): out cold for a moment, then up again, a
+-- hand on the head, screaming and dripping blood. A few steps, a stumble, the knees go and they lie there out
+-- cold. Again and again, until they don't get up any more: one last seizure, and it's over.
+-------------------------------------------------------------------------------------------------
+local function fading(ctx)
+	local cfg, S, K, N, T = ctx.cfg, ctx.S, ctx.K, ctx.N, ctx.T
+	local W, P, U, Fx = ctx.W, ctx.P, ctx.U, ctx.Fx
+	local call, log, rand, rand_range = ctx.call, ctx.log, ctx.rand, ctx.rand_range
+	local Fd = { WALK = 0.5, PUSH = 3.0, UP_MAX = 7.0 } -- their part of Hold on; when to help them up, and when to give up on it
+	W.Fd = Fd
+
+	-- the legs give way: limp where they are, out cold for s seconds
+	local function drop(t: { [string]: any }, s: number)
+		t.phase = "lie"
+		t.phase_end = S.now + s
+		t.grace_until = S.now + 0.8
+		t.balance_at = -1
+		t.ground_since = -1
+		W.silence(t)
+		W.hold_down(t, K.HOLD_MS)
+		local max_h, max_up = P.caps(false)
+		P.queue(t.handle, 0, 0, 0, max_h, max_up, K.DEATH_CLAMP_S)
+	end
+
+	-- they don't get up any more
+	local function last(t: { [string]: any })
+		W.start_ko(t, "head", string.format("head wound: stays down (got up %d of %d times)", t.ups, t.ups_max), true)
+		if cfg.seizure_chance > 0 then
+			t.ko_seize = true
+		end
+	end
+
+	-- down again: out cold, or for good
+	local function down(t: { [string]: any })
+		if t.ups >= t.ups_max then
+			last(t)
+		else
+			drop(t, rand_range(cfg.hs_out_min_s, cfg.hs_out_max_s))
+			S.last_event = "head wound: the legs give way"
+		end
+	end
+
+	local function cry(t: { [string]: any })
+		if S.now >= t.next_sound then
+			N.sound(t.handle, if rand() < 0.75 then "scream" else "moan")
+			t.next_sound = S.now + N.cry_gap(1.2, 2.4)
+		end
+	end
+
+	-- W.head_survivor sets the wound; they go down from the shot first
+	function W.start_fade(t: { [string]: any })
+		local h = t.handle
+		Fx.stop(t)
+		t.state, t.kind = "fade", "fade"
+		t.fatal, t.live = true, false
+		t.mult = rand_range(0.8, 1.2)
+		t.ups = 0
+		t.ups_max = math.max(1, ctx.rand_int(cfg.hs_ups_min, cfg.hs_ups_max))
+		t.wound_arm = if rand() < 0.6 then K.IK_RIGHT else K.IK_LEFT
+		t.next_fdrip = S.now + 1
+		t.drip_until = S.now + 600
+		W.hold(t)
+		W.take_control(h)
+		if cfg.downed_drop_gun then
+			call("WEAPON::MAKE_PED_DROP_WEAPON", "h,b,i32,b,b->h", h, false, 0, false, false)
+		end
+		call("PED::SET_PED_CAN_ARM_IK", "h,b->", h, true)
+		drop(t, rand_range(2.0, 4.0))
+		S.last_event = "shot in the head: down, but not dead"
+		if cfg.log_hits then
+			log(string.format("shot in the head: gets up %d times before the end", t.ups_max))
+		end
+	end
+
+	function U.TICK.fade(t: { [string]: any })
+		local h = t.handle
+		if cfg.bleed_on then
+			t.bleed_slow = math.max(t.bleed_slow, 0.013) -- it doesn't stop: drops where they walk, a pool where they lie
+		end
+		if t.phase == "lie" then
+			if W.keep_down(t) then
+				t.phase_end = math.max(t.phase_end, S.now + 1) -- you carry them: their time stands still
+			elseif S.now >= t.phase_end then
+				t.ups += 1
+				t.phase = "rise"
+				t.pushed = false
+				t.phase_end = S.now + Fd.PUSH
+				t.end_t = S.now + Fd.UP_MAX
+				W.unsilence(t)
+				W.let_up(t)
+				t.next_sound = S.now + rand_range(0.2, 0.7)
+				S.last_event = string.format("head wound: gets up again (%d of %d)", t.ups, t.ups_max)
+				if cfg.log_hits then
+					log(S.last_event)
+				end
+			end
+			return
+		end
+		cry(t)
+		if t.phase == "rise" then
+			if T.upright(t) then
+				t.phase = "walk"
+				t.need_task = true
+				t.balance_at = -1
+				t.ground_since = -1
+				t.end_t = S.now + math.clamp(rand_range(cfg.head_min_s, cfg.head_max_s) * Fd.WALK, 2.5, 12)
+				t.next_lurch = S.now + rand_range(2.2, 3.8)
+				t.drunk = true
+				N.drunk(h, true, 0.9)
+				if cfg.wounded_walk then
+					N.injured_walk(h, true, 1.0)
+				end
+			elseif S.now >= t.end_t then
+				last(t) -- never made it up
+			elseif not t.pushed and S.now >= t.phase_end and not N.getting_up(h) then
+				t.pushed = true -- still lying there: one short limp moment, the game stands them up after it
+				call("PED::_UNBLOCK_PED_GETUP", "h->", h)
+				N.ragdoll(h, K.RELAX, 200, 400)
+			end
+			return
+		end
+		-- on their feet
+		local up, steady = W.footing(t)
+		if up then
+			t.ground_since = -1
+			if t.need_task then
+				t.need_task = false
+				W.stagger_away(t)
+			end
+			W.hands(t)
+		elseif T.on_ground(t) then
+			if t.ground_since < 0 then
+				t.ground_since = S.now
+			elseif S.now - t.ground_since > 0.9 then
+				down(t) -- a stumble too much
+				return
+			end
+		end
+		if S.now >= t.end_t then
+			down(t)
+		elseif steady and cfg.head_stumble and S.now >= t.next_lurch then
+			t.next_lurch = S.now + rand_range(2.2, 3.8)
+			W.lurch(t, cfg.stagger_lurch_force * 0.6, cfg.lurch_pulse_ms * 0.6)
+		end
+	end
+
+	function U.HIT.fade(t: { [string]: any }, hit: { [string]: any }, _hp: number)
+		ctx.B.on_hit(t, hit)
+		local lying = t.phase == "lie"
+		local head = hit.cls ~= "other" and (hit.zone == "head" or hit.zone == "neck") -- (theirs still names your bone)
+		if hit.cls == "car" then
+			t.free_until = S.now + 4
+			W.collapse(t, 0, "head wound: run over")
+		elseif hit.takedown or (if head then hit.cls == "gun" and W.head_ends(t.hs, hit.wm, lying or hit.down)
+			else (lying or hit.down) and hit.cls ~= "fist" and W.body_ends(t, cfg.downed_finish)) then
+			W.collapse(t, if lying then 0 else 0.6, "head wound: finished off", nil, nil, lying)
+		elseif head and hit.cls ~= "fist" then
+			last(t) -- another one in the head: they stay down
+		elseif lying then
+			t.phase_end += rand_range(1.0, 2.5) -- it takes them longer
+		else
+			N.voice(t, "scream", 0.3)
+			down(t)
+		end
+	end
+end
+
+-------------------------------------------------------------------------------------------------
+-- Finding people (v7.6.2). The game keeps a list of everyone around you. Up to v7.6.0 the mod only used it once it
+-- already watched two of the people on it, and the game's search for the closest person hardly ever finds anyone.
+-- So it could take minutes until someone was watched, and until then no shot showed. One good look is enough now.
+-------------------------------------------------------------------------------------------------
+local NOBODY = string.rep("\0", 16)
+
+local function finder(ctx)
+	local S, K, cfg, C, N, T, F = ctx.S, ctx.K, ctx.cfg, ctx.C, ctx.N, ctx.T, ctx.F
+	local U, Rl, Scan, memory = ctx.U, ctx.Rl, ctx.Scan, ctx.memory
+	local call, valid, log = ctx.call, ctx.valid, ctx.log
+
+	Scan.nb = buffer.create(2048)
+	Scan.nb_mem = nil :: buffer? -- the last copy, for the log
+	Scan.nb_ok = false -- it makes sense in this game
+	Scan.nb_off = false -- it can't be asked right now
+	Scan.nb_full = nil :: boolean? -- false: the last list held everyone
+	Scan.nb_n = 0 -- how many were on it
+	Scan.nb_tries, Scan.nb_fails = 0, 0
+	Scan.nb_next = 0.0
+	Scan.neighbours = table.create(32) :: { string }
+
+	-- The game makes a new list each time and answers with its address. In 1.0.2.1 it says how many at +8, and
+	-- 16-byte handles start at +40, 32 at most (VISE's notes). It is gone a frame later, so it is copied at once.
+	function Scan.nb_list(): { string }
+		local out = Scan.neighbours
+		table.clear(out)
+		local at = buffer.readu32(Scan.nb, 0) + buffer.readu32(Scan.nb, 4) * 2 ^ 32
+		local mem = if at >= 65536 and at < 2 ^ 47 then memory.read(at, 552) else nil
+		Scan.nb_mem = mem
+		if mem then
+			local n = buffer.readu32(mem, 8)
+			if n == 0 or n > 32 then n = buffer.readu32(mem, 16) end -- where VISE's own menu reads it
+			for i = 1, math.min(32, n) do
+				local h = buffer.readstring(mem, 24 + i * 16, 16)
+				if h == NOBODY then
+					break
+				end
+				if h ~= S.player then
+					table.insert(out, h)
+				end
+			end
+		end
+		return out
+	end
+
+	-- Are these people? Someone the mod watches is on it, or: they are all there (one may have just gone) and one
+	-- of them is a human close by.
+	local function people_on(list: { string }): boolean
+		local here, gone, near = 0, 0, false
+		for _, h in list do
+			if S.tracked[h] then
+				return true
+			elseif not N.exists(h) then
+				gone += 1
+			else
+				here += 1
+				if not near then
+					local ok, human = call("PED::IS_PED_HUMAN", "h->b", h)
+					near = ok and human == true and N.dist(h) < 90
+				end
+			end
+		end
+		return near and gone * 4 <= here
+	end
+
+	-- once, if it still makes no sense: what it starts with, next to a handle it should hold
+	local function report()
+		local function hex(s: string): string
+			return (string.gsub(s, ".", function(c) return string.format("%02X", string.byte(c)) end))
+		end
+		log("finding people: the game's list of people nearby can't be read yet; the old finder stays")
+		log(string.format("nearby list: %s, someone watched: %s", if Scan.nb_mem then hex(buffer.readstring(Scan.nb_mem, 0, 72))
+			else "nothing at " .. hex(buffer.readstring(Scan.nb, 0, 8)), hex(next(S.tracked) or S.player or "")))
+	end
+
+	---------------------------------------------------------------------------------------------
+	-- For the log (Main > Log hits): who is watched, who isn't and why, and what became of your shots
+	---------------------------------------------------------------------------------------------
+	local left = {} :: { [string]: number } -- why the others on the list aren't watched
+	local seen = { next = 10.0, shots = 0, at = 0, hits = 0, blows = 0, said = 0, shot_t = -9.0 }
+	local open = nil :: { [string]: any }? -- your last shot at someone, until it shows
+	Scan.ray_h = nil :: string? -- who the last ray from your crosshair ended on
+	Scan.ray_t = -10.0
+
+	local function why(h: string): string
+		if T.holds[h] or T.cleanup[h] then
+			return "on hold"
+		elseif S.corpse_set[h] or N.is_dead(h) then
+			return "dead"
+		elseif C.blocked(h) then
+			return "kept out"
+		elseif Rl.ally(h) and not Rl.fair(h) then
+			return "on your side"
+		end
+		local ok, v = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false)
+		if ok and v == true then
+			return "in a car"
+		end
+		ok, v = call("PED::IS_PED_HUMAN", "h->b", h)
+		if ok and v ~= true then
+			return "an animal"
+		end
+		return if S.count >= K.MAX_TRACKED then "no room" else "new"
+	end
+
+	local function say(text: string)
+		if seen.said < 20 then
+			seen.said += 1
+			log(text)
+		end
+	end
+
+	local logged = U.log_hit
+	U.log_hit = function(t, hit, hp)
+		t.felt_t = S.now
+		if hit.cls == "gun" or hit.cls == "rubber" then
+			seen.hits += 1
+		elseif hit.cls ~= "car" then
+			seen.blows += 1
+		end
+		return logged(t, hit, hp)
+	end
+
+	-- your shots: at someone the mod doesn't watch, or one that took nothing from someone it does
+	local function trace()
+		if open and S.now - open.at > 0.35 then
+			local t = open.t
+			if S.tracked[t.handle] == t and (t.felt_t or -9) < open.at and t.state ~= "car" then
+				local hp = N.health(t.handle)
+				say(string.format("your shot at someone (%s, %.0f m) took nothing: health %s of %s, armour %.0f", t.state,
+					N.dist(t.handle), tostring(hp and hp - t.buffer), tostring(t.base_max), Rl.armour(t.handle)))
+			end
+			open = nil
+		end
+		if S.shot_t ~= S.now or S.weapon_cls ~= "gun" then
+			return
+		end
+		if S.now - seen.shot_t > 0.08 then
+			seen.shots += 1
+		end
+		seen.shot_t = S.now
+		local h = Scan.ray_h
+		if h == nil or S.now - Scan.ray_t > 0.1 then
+			return
+		end
+		seen.at += 1
+		local t = S.tracked[h]
+		if t == nil then
+			say("you shot at someone the mod doesn't watch: " .. why(h))
+		elseif open == nil then
+			open = { t = t, at = S.now }
+		end
+	end
+
+	local function status()
+		if S.real < seen.next then
+			return
+		end
+		local busy = S.weapon_cls == "gun" or seen.shots + seen.hits + seen.blows > 0
+		seen.next = S.real + (if busy then 20 else 60)
+		local bare, others = 0, {}
+		for _, t in S.tracked do
+			if t.buffer <= 0 then
+				bare += 1
+			end
+		end
+		for name, n in left do
+			table.insert(others, n .. " " .. name)
+		end
+		table.sort(others)
+		log(string.format("people: %d near you (%s), %d watched%s%s; %s%s, your last shots: %d, %d of them at someone, %d hits, %d blows",
+			Scan.nb_n, Scan.finder_text(), S.count, if bare > 0 then string.format(" (%d without hidden health)", bare) else "",
+			if #others > 0 then ", not watched: " .. table.concat(others, ", ") else "",
+			if S.in_vehicle then "in a car, " else "", S.weapon_cls, seen.shots, seen.at, seen.hits, seen.blows))
+		seen.shots, seen.at, seen.hits, seen.blows = 0, 0, 0, 0
+	end
+
+	---------------------------------------------------------------------------------------------
+	-- Everyone around you at once, so they all have their hidden health before the first shot (and bodies there count
+	-- as your kills). True when the list held everyone: then nobody else has to look.
+	---------------------------------------------------------------------------------------------
+	local function look(): boolean
+		if S.real < Scan.nb_next then
+			return Scan.nb_full == false
+		end
+		Scan.nb_next = S.real + 0.5
+		Scan.nb_full = nil
+		buffer.fill(Scan.nb, 0, 0)
+		if not call("PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", S.player, Scan.nb, -1) then
+			error("the game didn't answer")
+		end
+		local people = Scan.nb_list()
+		Scan.nb_n = #people
+		if #people > 0 and not Scan.nb_ok then
+			if not people_on(people) then
+				table.clear(people)
+				Scan.nb_tries += 1
+				Scan.nb_next = S.real + math.min(5, Scan.nb_tries) -- never given up, just asked less often
+				if Scan.nb_tries == 10 then report() end
+				return false
+			end
+			Scan.nb_ok = true
+			log(string.format("finding people: the game's list of people nearby works (%d people, %.0f s after the start)",
+				#people, S.real))
+		end
+		Scan.nb_fails, Scan.nb_off = 0, false
+		if #people == 0 then
+			table.clear(left)
+			return false -- nobody: the old finder looks too
+		end
+		Scan.nb_full = #people >= 32 -- more than it can hold: the same
+		for _, h in people do
+			local t = S.tracked[h]
+			if t then t.seen_t = S.now end -- still around: they keep their place and their hidden health
+		end
+		local new = 0
+		for _, h in people do
+			if S.tracked[h] == nil and valid(h) and not T.holds[h] and not T.cleanup[h] and not S.corpse_set[h]
+				and S.now >= (S.reject[h] or 0) and N.exists(h) then
+				if new == 5 then
+					Scan.nb_next = S.real + 0.1 -- a few at a time, so a crowd causes no hitch
+					break
+				elseif S.count >= K.MAX_TRACKED and not T.make_room(true) then
+					break
+				end
+				new += 1
+				T.track(h)
+			end
+		end
+		if cfg.log_hits and S.real >= seen.next - 0.6 then -- (the last look before the next line)
+			table.clear(left)
+			for _, h in people do
+				if S.tracked[h] == nil then
+					local r = why(h)
+					left[r] = (left[r] or 0) + 1
+				end
+			end
+		end
+		table.clear(people)
+		return Scan.nb_full == false
+	end
+
+	function Scan.nearby(): boolean
+		if cfg.log_hits then
+			trace()
+		end
+		local all = false
+		if cfg.nearby_on and memory ~= nil and not (S.in_vehicle and S.weapon_cls ~= "gun" and not (cfg.car_on and cfg.car_scan)) then
+			local ok, res = pcall(look)
+			if ok then
+				all = res
+			else
+				Scan.nb_fails += 1
+				Scan.nb_full = nil
+				Scan.nb_next = S.real + (if Scan.nb_fails < 5 then 1 else 30)
+				if Scan.nb_fails == 5 then
+					Scan.nb_off = true
+					log("finding people: the game's list of people nearby can't be used right now; the old finder looks: " .. tostring(res))
+				end
+			end
+		else
+			Scan.nb_full = nil
+		end
+		if cfg.log_hits then
+			status()
+		end
+		return all
+	end
+
+	-- Who the last ray (F.ray) ended on: the game says so. Someone standing right there, or nobody.
+	function Scan.ray_ped(x: number, y: number, z: number): string?
+		local h = buffer.readstring(F.ent_buf, 0, 16)
+		if not valid(h) or h == S.player or not N.exists(h) then
+			return nil
+		end
+		if S.tracked[h] == nil then
+			local ok, ped = call("ENTITY::IS_ENTITY_A_PED", "h->b", h)
+			if not ok or ped ~= true then
+				return nil
+			end
+		end
+		local ok, px, py, pz = N.coords(h)
+		if not ok or (px - x) ^ 2 + (py - y) ^ 2 > 2.25 or math.abs(pz - z) > 2.5 then
+			return nil
+		end
+		Scan.ray_h, Scan.ray_t = h, S.now
+		ctx.log_once("ray_ped", "aim: the game says who is in your sights")
+		return h
+	end
+
+	-- for the menu
+	function Scan.finder_text(): string
+		return if not cfg.nearby_on then "off" elseif Scan.nb_off or memory == nil then "old finder"
+			elseif Scan.nb_ok then "game list" else "testing"
+	end
+end
+
+-------------------------------------------------------------------------------------------------
+-- Takedowns, staying down and walking off hurt (v7.6.3).
+-- Someone you tackle lies there in an animation of the game: no ragdoll, and as tall as on their feet. The mod took
+-- them for standing, told them to fight on, and they were up before you could hit them. Now it looks at their bones,
+-- and gives you a few seconds for the next blow.
+-------------------------------------------------------------------------------------------------
+local function brawl(ctx)
+	local cfg, S, K, N, T, B = ctx.cfg, ctx.S, ctx.K, ctx.N, ctx.T, ctx.B
+	local W, F, H, U, Scan = ctx.W, ctx.F, ctx.H, ctx.U, ctx.Scan
+	local call, log, chance, rand, rand_range = ctx.call, ctx.log, ctx.chance, ctx.rand, ctx.rand_range
+	local FIGHT = { watch = true, rocked = true, daze = true }
+	local on_ground, upright = T.on_ground, T.upright
+
+	local function in_car(h: string): boolean
+		local ok, r = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false)
+		return ok and r == true
+	end
+
+	local function fighting(h: string): boolean
+		if S.player == nil then
+			return false
+		end
+		local ok, r = call("PED::IS_PED_IN_COMBAT", "h,h->b", h, S.player)
+		return ok and r == true
+	end
+
+	-- does the body lie flat: the hips by the ground, or low with the head level with them?
+	function F.lying(h: string): (boolean, number, number)
+		local okp, px, py, pz = N.bone_pos(h, K.PELVIS)
+		local okh, hx, hy, hz = N.bone_pos(h, K.HEAD_BONE)
+		if not okp or not okh then
+			return false, 0, 0
+		end
+		local ok, _, _, z = N.coords(h)
+		local hag = if ok then N.hag(h) else nil
+		local hips = if hag ~= nil then pz - (z - hag) else 0.5
+		local rise = hz - pz
+		return hips < 0.35 or (hips < 0.65 and math.abs(rise) < 0.3 and (hx - px) ^ 2 + (hy - py) ^ 2 > 0.16), hips, rise
+	end
+
+	-- the same for someone you're fighting (nobody else is worth the calls)
+	function F.flat(t: { [string]: any }): boolean
+		local now = S.now
+		if now < (t.flat_next or 0) then
+			return t.flat == true
+		end
+		t.flat_next = now + 0.07
+		t.flat = S.player ~= nil and not S.in_vehicle
+			and (now - t.last_punch < 12 or now - (t.held_t or -99) < 3 or t.handle == S.melee_target)
+			and N.dist(t.handle) < 3.6 and F.lying(t.handle)
+		return t.flat
+	end
+
+	function T.on_ground(t: { [string]: any }): boolean
+		return on_ground(t) or F.flat(t)
+	end
+
+	function T.upright(t: { [string]: any }): boolean
+		return t.pin == nil and upright(t) and not F.flat(t)
+	end
+
+	-------------------------------------------------------------------------------------------------
+	-- Punches: the tackle itself, and the ones on someone lying there
+	-------------------------------------------------------------------------------------------------
+	-- A tackle starts with a blow to the leg. Nothing may keep them on their feet now, or give them something else to do.
+	local function tackled(t: { [string]: any })
+		if t.rag_lock then
+			F.unlock(t)
+		end
+		t.punches += 1
+		t.last_punch = S.now
+		t.fight_next = S.now + 3
+		t.tackle_t = S.now
+		t.pinned = nil -- they were on their feet
+		F.fair(t)
+		call("PED::_BLOCK_PED_GETUP_FOR_TIME", "h,i32->", t.handle, 2500)
+		N.voice(t, "hit", 0.4)
+		S.last_event = "taken down"
+	end
+
+	local function doomed(t: { [string]: any }): boolean -- (elsewhere the mark can be an old one)
+		return t.state == "daze" and t.fatal == true
+	end
+
+	local function ground(t: { [string]: any }, hit: { [string]: any }, lethal: boolean)
+		local bat = hit.cls == "blunt"
+		t.punches += 1
+		t.last_punch = S.now
+		local ko = cfg.ko_on and (hit.crit or not bat and cfg.fist_ko)
+		if hit.takedown or lethal then
+			if ko then
+				W.start_ko(t, if bat then "bat" else "fist", if hit.takedown then "taken down" else "beaten unconscious", doomed(t))
+				F.ko_fx()
+			else
+				W.collapse(t, 0, "beaten to death")
+			end
+			return
+		end
+		if not bat then
+			F.fair(t)
+		end
+		F.ko_points(t, hit, if hit.soft then 1.5 else 1)
+		F.tire(t, 0.04)
+		if cfg.ko_on and t.ko_frac >= 1 then
+			W.start_ko(t, if bat then "bat" else "fist", "beaten unconscious", doomed(t))
+			F.ko_fx()
+			return
+		end
+		if t.pin then
+			t.pin.hits += 1
+			t.pin.till = math.max(t.pin.till, S.now + 2.4)
+		end
+		F.ground_hit(t)
+		S.last_event = "hit on the ground (" .. hit.zone .. ")"
+	end
+
+	for st in FIGHT do
+		local was = U.HIT[st]
+		U.HIT[st] = function(t: { [string]: any }, hit: { [string]: any }, hp: number)
+			local fist = hit.cls == "fist" and cfg.fight_on
+			if fist or hit.cls == "blunt" then
+				if hit.down then
+					B.on_hit(t, hit)
+					ground(t, hit, hp - t.buffer <= 0)
+					return
+				elseif fist and hit.zone == "leg" and hit.raw <= 60 and not hit.takedown and not hit.soft and hp > t.buffer then
+					tackled(t)
+					return
+				end
+			end
+			was(t, hit, hp)
+			if fist and hit.zone == "leg" and t.rag_lock then
+				F.unlock(t) -- kicked in the legs: they may fall
+			end
+		end
+	end
+	U.watch_hit = U.HIT.watch
+
+	-------------------------------------------------------------------------------------------------
+	-- Down in a fight: they stay there for a few seconds, longer while you keep hitting
+	-------------------------------------------------------------------------------------------------
+	local function let_go(t: { [string]: any }, why: string)
+		local p = t.pin
+		t.pin = nil
+		if FIGHT[t.state] and not t.mount then
+			W.let_up(t)
+			t.fight_next = math.min(t.fight_next or math.huge, S.now + 0.3)
+		end
+		if cfg.log_hits then
+			log(string.format("on the ground: %.1f s, %d hits, %s", S.now - p.t0, p.hits, why))
+		end
+	end
+
+	local function floor(t: { [string]: any })
+		local now, p = S.now, t.pin
+		local down = T.on_ground(t)
+		if down then
+			t.flat_t, t.up_t = t.flat_t or now, nil
+			if t.rag_lock then
+				F.unlock(t)
+			end
+		else
+			t.flat_t, t.up_t = nil, t.up_t or now
+			if now - t.up_t > 0.5 then
+				t.pinned = nil -- up again: the next time they go down counts anew
+			end
+		end
+		if p == nil then
+			if not down or t.pinned or now - t.flat_t < 0.1 or t.ko_pending or t.mount or not cfg.fight_on or not cfg.ground_fight
+				or S.weapon_cls == "gun" or S.in_vehicle or N.dist(t.handle) > 2.8 or F.clinched(t) then
+				return
+			end
+			p = { t0 = now, till = now + rand_range(3.6, 4.6), next = 0, hits = 0, again = 0, up = 0 }
+			t.pin, t.pinned = p, true
+		end
+		if t.mount or F.clinched(t) then
+			-- you're on top of them or have hold of them: the time stands still
+			p.till, p.t0 = math.max(p.till, now + 2), math.max(p.t0, now - 6)
+			return
+		end
+		local why = if t.ko_pending then "out on their feet" elseif S.in_vehicle or S.weapon_cls == "gun" then "you stopped fighting"
+			elseif N.dist(t.handle) > 3.6 then "you walked away"
+			elseif now >= p.till or now - p.t0 > 10 then "time's up"
+			elseif not down and now - t.up_t > 0.4 then "they got up"
+			else nil
+		if why then
+			let_go(t, why)
+			return
+		end
+		if now >= p.next then
+			p.next = now + 0.25
+			call("PED::_BLOCK_PED_GETUP_FOR_TIME", "h,i32->", t.handle, 800)
+		end
+		if p.again < 2 and now >= p.up and N.getting_up(t.handle) then
+			p.again += 1
+			p.up = now + 1
+			N.ragdoll(t.handle, K.RELAX, 900, 1300)
+		end
+	end
+
+	-------------------------------------------------------------------------------------------------
+	-- Hurt people look hurt when they leave
+	-------------------------------------------------------------------------------------------------
+	-- slowly, limping, a hand on what hurts (Shots > Stay hurt); level as in W.sore
+	function W.walk_off(t: { [string]: any }, level: number, head: boolean?)
+		if cfg.hurt_s > 0 then
+			W.sore(t, level, head, 0.35)
+			W.sore_go(t)
+			return
+		end
+		if cfg.wounded_walk then
+			N.injured_walk(t.handle, true, 0.8)
+		end
+		t.sent_t = S.now
+		N.run_away(t.handle, 1.0)
+	end
+
+	-- the mod takes someone over: were they fighting you?
+	local take_control = W.take_control
+	function W.take_control(h: string)
+		local t = S.tracked[h]
+		if t and not t.took_control then
+			t.was_on = t.fought_back or fighting(h)
+		end
+		take_control(h)
+	end
+
+	-- It let go of them again: someone who was fighting you goes on, the others leave, hurt.
+	function W.go_on(t: { [string]: any }, level: number, head: boolean?)
+		if t.was_on and not t.gave_up and S.player ~= nil then
+			N.fight(t.handle, S.player)
+		else
+			W.walk_off(t, level, head)
+		end
+	end
+
+	local hands_up = N.hands_up
+	function N.hands_up(h: string, from: string, ms: number)
+		hands_up(h, from, ms)
+		local t = S.tracked[h]
+		if t then
+			t.beg_until = S.now + ms / 1000
+		end
+	end
+
+	-- Lying on someone costs them a point again and again, also while you do nothing: no wound, they get it back.
+	local read = H.read
+	function H.read(t: { [string]: any }, raw: number): { [string]: any }
+		local hit = read(t, raw)
+		if hit.void and hit.cls == "other" and raw <= 2 and hit.how ~= "fire" and (t.pin or t.mount) then
+			hit.melee = true
+		end
+		return hit
+	end
+
+	local scale = H.scale
+	function H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): number
+		hp = scale(t, hit, hp)
+		if hit.by_player and (hit.cls == "gun" or hit.cls == "blade" or hit.cls == "blunt" or (hit.cls == "fist" and t.punches >= 2)) then
+			if S.now - (t.hurt_t or -99) > 25 then
+				t.calm_n = 0
+			end
+			t.hurt_t = S.now
+		end
+		return hp
+	end
+
+	-- You hurt them, and now they stroll on or just stand there: the game thinks it's over. Either they fight, or
+	-- they go, and look it.
+	local function calm(t: { [string]: any })
+		local now, h = S.now, t.handle
+		if now < (t.calm_next or 0) then
+			return
+		end
+		t.calm_next = now + 0.5
+		local since = t.calm_t
+		t.calm_t = nil
+		if now - t.hurt_t > 25 or now - t.hurt_t < 1.5 or t.calm_n >= 4 or now - (t.sent_t or -99) < 12 or t.beg_until or t.pin or t.mount
+			or S.player == nil or (Scan.on_h == h and now - Scan.on_t < 1) then
+			return
+		end
+		local d, v = N.dist(h), N.speed(h)
+		if d > 45 or v > 1.9 or not T.upright(t) or T.on_ground(t) or F.clinched(t) or fighting(h)
+			or N.flag("PED::IS_PED_FLEEING", h) or in_car(h) then
+			return
+		end
+		if (t.sore or 0) > 0 and v > 0.4 and (t.sent_t or -99) >= t.hurt_t then
+			return -- on their way since then, and looking it
+		end
+		if v < 0.3 then
+			local _, hips, rise = F.lying(h)
+			if hips + rise < 1.3 then
+				return -- crouching or cowering: they do look scared
+			end
+		end
+		t.calm_t = since or now
+		if now - t.calm_t < 2 then
+			return
+		end
+		t.calm_t = nil
+		t.calm_n += 1
+		local why = "hurt"
+		if d < 15 and not t.gave_up and t.sent_t == nil and chance(cfg.fight_back * t.brave) then
+			F.fight(t)
+			why = "fights back"
+		else
+			N.voice(t, if rand() < 0.5 then "scream" else "moan", 0.3)
+			W.walk_off(t, if t.wounds >= 2 then 3 else 2, t.sore_head == true or t.ko_frac > 0.6)
+		end
+		if cfg.log_hits then
+			log(string.format("walked on as if nothing happened (%.1f m/s, %.0f m away): now %s", v, d, why))
+		end
+	end
+
+	-------------------------------------------------------------------------------------------------
+	-- Asked to go down, and still up
+	-------------------------------------------------------------------------------------------------
+	-- limp, or lying there in an animation of the game: down either way
+	function W.is_down(t: { [string]: any }): boolean
+		local h = t.handle
+		return N.is_ragdoll(h) or (not N.getting_up(h) and (on_ground(t) or (F.lying(h))))
+	end
+
+	-- What's in the way? True when it ended another way.
+	local told = 0
+	function W.wont_fall(t: { [string]: any }, miss: number): boolean
+		local h = t.handle
+		if (miss == 1 or miss == 5) and in_car(h) then
+			-- nobody falls down in a car
+			if t.fatal or t.ko_dies then
+				W.collapse(t, 0, "died in the car", nil, nil, true)
+				return true
+			end
+			F.come_round(t)
+			W.set_real(t, 0.35)
+			T.release(t)
+			t.state, t.kind, t.phase, t.live, t.seen_t = "watch", "", "", true, S.now
+			S.last_event = "hurt in the car"
+			if cfg.log_hits then
+				log(S.last_event)
+			end
+			return true
+		elseif miss == 2 then
+			-- something may have switched falling off
+			call("PED::SET_PED_CAN_RAGDOLL", "h,b->", h, true)
+			call("PED::CLEAR_RAGDOLL_BLOCKING_FLAGS", "h,u32->", h, 0x7FFFF)
+		elseif miss == 4 then
+			if told < 5 then
+				told += 1
+				local _, hips, rise = F.lying(h)
+				log(string.format("%s: won't go down (hips %.2f m up, head %.2f m over them%s%s)", if t.kind ~= "" then t.kind else t.state,
+					hips, rise, if N.getting_up(h) then ", getting up" else "",
+					if N.flag("ENTITY::IS_ENTITY_ATTACHED", h) then ", attached" else ""))
+			end
+			call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", h, false, false)
+		end
+		return false
+	end
+
+	-------------------------------------------------------------------------------------------------
+	-- Every update of a person
+	-------------------------------------------------------------------------------------------------
+	local rush_at, rush = 0, false
+	local function rushing(): boolean -- are you running?
+		if S.now ~= rush_at then
+			rush_at, rush = S.now, S.player ~= nil and not S.in_vehicle and N.speed(S.player) > 3
+		end
+		return rush
+	end
+
+	local function after(t: { [string]: any })
+		local now, st = S.now, t.state
+		if not FIGHT[st] then
+			if t.pin then
+				let_go(t, "it went on (" .. st .. ")")
+			end
+			t.beg_until, t.tackle_t = nil, nil
+			return
+		end
+		if t.rag_lock and rushing() and N.dist(t.handle) < 6 then
+			F.unlock(t) -- you run at them: that can be a tackle
+		end
+		if t.pin or t.pinned or now - t.last_punch < 3.5 or now - (t.held_t or -99) < 1.5 then
+			floor(t)
+		end
+		if t.pin and st ~= "watch" and not doomed(t) then
+			t.end_t = math.max(t.end_t, now + 0.6)
+		end
+		if t.fx == "cover" and st ~= "watch" then
+			F.floor_tick(t)
+		end
+		if t.tackle_t and now - t.tackle_t > 1.5 and t.pin == nil then
+			t.tackle_t = nil
+			if T.upright(t) and st == "watch" then
+				F.respond(t)
+			end
+		end
+		if t.beg_until and now >= t.beg_until then
+			t.beg_until = nil
+			if st == "watch" and T.upright(t) and not F.clinched(t) and not fighting(t.handle) then
+				W.walk_off(t, 2, t.sore_head == true or t.ko_frac > 0.6)
+			end
+		end
+		if t.hurt_t and st == "watch" then
+			calm(t)
+		end
+	end
+
+	local ped = U.ped
+	function U.ped(t: { [string]: any })
+		ped(t)
+		if S.tracked[t.handle] == t then
+			after(t)
+		end
+	end
+
+	local due = T.due
+	function T.due(h: string, t: { [string]: any }, slot: number): boolean
+		return due(h, t, slot) or t.pin ~= nil or t.tackle_t ~= nil or S.now - t.last_punch < 3.5
+	end
+end
+
+-------------------------------------------------------------------------------------------------
+-- A shotgun's pellets land all over someone, and the game names one of the bones they hit: half of the time a leg.
+-- From up close, where you aim counts (v7.6.3). At the head it's a shot to the head. At the body it does the damage of
+-- a shot to the body, and someone on the ground can die of it (an arm or a leg would have spared them), the likelier
+-- the closer you are.
+-------------------------------------------------------------------------------------------------
+local function shotgun(ctx)
+	local S, K, N, H, W, Scan = ctx.S, ctx.K, ctx.N, ctx.H, ctx.W, ctx.Scan
+	local ray, shot = { 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0 }
+	local seen, started = -9, -9
+
+	-- where you aim, every update; the shot's own is the one just before it (the recoil lifts the view)
+	function Scan.aimed(cx: number, cy: number, cz: number, fx: number, fy: number, fz: number)
+		if S.gun ~= 4 or S.weapon_cls ~= "gun" then
+			return
+		end
+		if S.shot_t == S.now and S.now - started > 0.25 and S.now - seen < 0.3 then
+			table.move(ray, 1, 6, 1, shot)
+			started = S.now
+		end
+		ray[1], ray[2], ray[3], ray[4], ray[5], ray[6] = cx, cy, cz, fx, fy, fz
+		seen = S.now
+	end
+
+	-- how far from this bone the shot went by (squared)
+	local function off(h: string, bone: number, up: number): number
+		local ok, x, y, z = N.bone_pos(h, bone)
+		if not ok then
+			return 9
+		end
+		local dx, dy, dz = x - shot[1], y - shot[2], z + up - shot[3]
+		local along = dx * shot[4] + dy * shot[5] + dz * shot[6]
+		return if along > 0 then dx * dx + dy * dy + dz * dz - along * along else 9
+	end
+
+	local read = H.read
+	function H.read(t: { [string]: any }, raw: number): { [string]: any }
+		local hit = read(t, raw)
+		local mine = hit.gun == 4 and hit.cls == "gun" and not hit.void and not hit.blast
+		t.pellets = if mine then hit else nil
+		if mine and hit.raw >= 40 and hit.zone ~= "head" and S.now - started < 0.5 and N.dist(t.handle) < 20 then
+			local head = off(t.handle, K.HEAD_BONE, 0.08)
+			local chest, hips = off(t.handle, K.CHEST, 0), off(t.handle, K.PELVIS, 0)
+			local body = math.min(chest, hips)
+			if head < 0.055 and head < body then
+				hit.zone, hit.how = "head", "aimed at the head"
+			elseif body < 0.08 and (hit.zone == "leg" or hit.zone == "arm") then
+				hit.trunk = if chest < hips then "chest" else "belly"
+				if hit.down or t.state == "downed" or t.state == "ko" then
+					hit.how = "aimed at the body, not the " .. hit.zone
+					hit.zone, hit.bone = hit.trunk, if chest < hips then K.CHEST else K.PELVIS
+				end
+			end
+		end
+		return hit
+	end
+
+	local scale = H.scale
+	function H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): number
+		local zone = hit.zone
+		hit.zone = hit.trunk or zone
+		local left = scale(t, hit, hp)
+		hit.zone = zone -- someone standing still goes down with their leg
+		return left
+	end
+
+	local ends = W.body_ends
+	function W.body_ends(t: { [string]: any }, p: number): boolean
+		local hit = t.pellets
+		return ends(t, if hit then p * hit.wm.body * math.clamp(hit.raw / 100, 0.6, 2.0) else p)
+	end
+end
+
 function Compat.install(ctx)
+	finder(ctx)
+	fading(ctx)
+	brawl(ctx)
+	shotgun(ctx)
 	local C,S,cfg=ctx.C,ctx.S,ctx.cfg
 	local N,B,T,Scan=ctx.N,ctx.B,ctx.T,ctx.Scan
 	local call,valid,note,log=ctx.call,ctx.valid,ctx.note,ctx.log

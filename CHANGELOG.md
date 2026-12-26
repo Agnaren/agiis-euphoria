@@ -1,5 +1,72 @@
 # Changelog
 
+## 7.6.3
+
+#### Fist fights
+
+- They went on for too long. A knockout takes 10 to 15 punches to the head on Standard now, it was 12
+  to 20. Realistic takes 7 to 11, Cinematic 12 to 18 and Brutal 15 to 22, it was 22 to 34.
+- Take someone down, and they stay on the ground for about 4 seconds, so you can hit them. Every hit
+  gives you a little more time, up to 10 seconds. Before, they were often back up before you could
+  throw a punch: Agii took someone lying there for someone standing, and sent them back into the
+  fight. Walk away or take a gun, and they get up.
+- Lying on someone or holding them doesn't count as punches any more. That ended some fights far too
+  early.
+- A punch to the body counts as half a punch to the head. It counted for almost nothing before. After
+  9 to 14 of them, someone doubles over and goes down for a while.
+- Hitting someone from on top takes fewer punches too, and the ones from before count.
+- The first punch at someone who isn't fighting you knocks them out half as often: 1 in 20.
+- 7.5.7 said that the last punch is always the game's own knockout, with its yellow hit marker. That
+  marker didn't always show. Now the game's own knockouts are allowed again once someone is nearly
+  out. If none comes, Agii knocks them out itself.
+- A beaten face shows blood after 3 punches and drips after 5. It was 6 and 10.
+
+#### Hurt people look hurt
+
+- Some people walked off as if nothing happened: after a fight, after they gave up, or when the game
+  kept them on their feet. Now they go on fighting, or they leave slow and limping, with a stumble
+  now and then. After punches to the head they hold their head.
+- Someone you hurt who just strolls on or stands there turns away and leaves, or comes at you.
+- When the game won't let someone fall, Agii finds another way to get them down. In a car they stay in
+  their seat, hurt or dead.
+
+#### Shots that did nothing
+
+- Sometimes Agii did nothing when you shot someone. It has to watch people before you hit them, or it
+  can't see the hit, and it could take minutes until it watched anyone. Now it watches the people near
+  you within a second, up to 32 at a time.
+- When you aim at someone far away, Agii watches them too. It used to miss most people beyond 45
+  metres, so hits up close worked and aimed shots didn't.
+- People you leave behind make room for the ones around you sooner. In a car, Agii also watches the
+  people around you when you hold a gun.
+- When the game or another mod changed someone's health, Agii could ignore them for minutes, or for
+  good. In rare cases they kept their hidden health. Then bullets seemed to go right through them, and
+  nobody could kill them. Now that health comes off, and Agii watches them again after a few seconds.
+- Switch the mod off and on, and the people around you are watched again within seconds. Before, you had
+  to walk 60 metres away.
+- **Main > Log hits** writes down why someone didn't react to a shot. If it still happens, send
+  `vise.log` with your report.
+
+#### Headshots and shotguns
+
+- The first headshot kills more often. With a pistol that's about 4 in 5 people on Standard, and 2 in
+  3 on Brutal, where almost everyone lived through it.
+- The second one always kills. On Cinematic it's the third.
+- A shotgun to the head always kills. To the body it does about a quarter more damage, and it finishes
+  someone on the ground sooner, the closer you are. See **Guns > Shotgun**.
+- Pellets land all over, and the game calls about half of a shotgun's hits a hit to the leg. Those don't
+  kill anyone on the ground. From up close, what you aim at counts now: the head or the body.
+- Someone dying of a headshot doesn't just lie there. They get up again with a hand on the head,
+  screaming and dripping blood, take a few steps, stumble and pass out. On Brutal that happens 2 to 5
+  times, with 5 to 10 seconds in between. Then they stay down, have a last seizure and die.
+- New on the **Shots** tab: **Keeps getting up**, **Gets up min** and **Gets up max**, **Out between
+  min** and **Out between max**. New under **Main > Test**: Up and down.
+
+#### Settings
+
+- Settings and saves that still have the old standard numbers take the new ones, once. Numbers you
+  picked yourself stay.
+
 ## 7.6.0
 
 #### Nobody is invincible

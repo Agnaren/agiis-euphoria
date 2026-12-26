@@ -1,4 +1,4 @@
-Agii's Euphoria v7.6.0 for GTA VI
+Agii's Euphoria v7.6.3 for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
@@ -39,7 +39,39 @@ Ctrl+Shift+R switches the mod on or off.
 Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
 Pressing B or closing the menu cancels any pending shortcut.
 
-NEW IN 7.6.0
+NEW IN 7.6.3
+
+- People react to your shots again. It could take minutes until the mod noticed
+  anyone. Now it watches the people near you within a second, and whoever you
+  aim at further away.
+- When the game changed someone's health, the mod could ignore them for good.
+  In rare cases bullets then seemed to go right through them, and nobody could
+  kill them. Now they're watched again after a few seconds.
+- Fist fights last long enough, but not forever. A knockout takes 10 to 15
+  punches to the head on Standard, 7 to 11 on Realistic, 12 to 18 on Cinematic
+  and 15 to 22 on Brutal. A punch to the body counts as half of one. People
+  still get up and hit back.
+- Take someone down and they stay on the ground for about 4 seconds, so you can
+  hit them. Every hit gives you a little more time, up to 10 seconds. Walk away
+  or take a gun, and they get up. Ground fight has to be on.
+- Hurt people look hurt. After a beating or a bullet, some strolled off as if
+  nothing happened. Now they limp, stumble and hold what hurts, or they come
+  back at you.
+- Headshots kill more often. With a pistol, the first one kills about 4 in 5
+  people on Standard and 2 in 3 on Brutal. The second always kills, on Cinematic
+  the third.
+- A shotgun to the head always kills, and to the body it does about a quarter
+  more damage. The game calls about half of its hits a hit to the leg. From up
+  close, what you aim at counts now.
+- Someone dying of a headshot keeps getting up: a hand on the head, screaming
+  and dripping blood, a few steps, a stumble, and out cold again. After a few
+  times they stay down, have a last seizure and die. On the Shots tab, see
+  Keeps getting up, Gets up min and max, and Out between min and max.
+- A beaten face shows blood after 3 punches and drips after 5.
+- Settings and saves with the old standard numbers take the new ones by
+  themselves, once. Numbers you picked yourself stay.
+
+ALSO INCLUDED FROM 7.6.0
 
 - Nobody is invincible. Fire, explosions and bullets from other people hardly
   hurt the people the mod watches. Now they count in full. If an error stops
@@ -57,7 +89,6 @@ NEW IN 7.6.0
 - People flinch, lose their breath, buckle, drop their gun or run off. After 3
   to 6 pistol hits to the body they're out cold. One to the head often does it
   at once.
-- The last hit is the game's own knockout, with its yellow hit marker.
 - New on the Guns tab: Rubber bullets, on from the start. Hits min, Hits max
   and Head: out cold set how much people take.
 - The stun gun leaves no wound and no blood any more.
@@ -70,6 +101,7 @@ TRY IT
 In free roam, aim at someone, open F1 > Main, pick a reaction under Test and
 select Run test.
 
+- Up and down. Shot in the head, up again, down again, until they can't.
 - Head shot and Concussion. The hand goes up to the head and stays there.
 - Frozen. The hand rises from the wound and goes back, and the eyes follow.
 - Buckle. One hand on the wound, the other arm swings out for balance.
@@ -78,19 +110,16 @@ select Run test.
 - Cover face. Both hands guard the face (Ground fight has to be on).
 - Brace. Try it near a wall or a parked car.
 
-If a shot still does nothing, turn on Main > Log hits, try again and send
-vise.log with your report.
+If a shot does nothing, turn on Main > Log hits, try again and send vise.log
+with your report. It says why someone didn't react.
 
 ALSO INCLUDED FROM 7.5.7
 
 - Headshots kill again. A mistake in 7.5.6 left some people alive after any
-  number of them. Some still live through the first, few through the second,
-  and the third always kills. Shots > Headshots to kill changes that.
-- The last punch of a fist fight is the game's own knockout, with its yellow
-  hit marker. Choking someone out works again, also in the middle of a fight.
-- Fights are shorter on Standard: 12 to 20 punches to the head. Realistic
-  takes 8 to 14, Cinematic 16 to 26, and Brutal keeps its 22 to 34. Numbers
-  you picked yourself and your named saves stay. See Fights > Punches min.
+  number of them. Shots > Headshots to kill sets the most anyone can take.
+- Choking someone out works again, also in the middle of a fight. When someone
+  is nearly out, the game's own knockout can come too, with its yellow hit
+  marker.
 - Better fist fights: Off is really off. Punches, holds and knockouts work as
   they do without the mod, and the mod only adds the blood.
 
@@ -142,9 +171,10 @@ ALSO INCLUDED FROM 7.5.3
   the new value when you change a setting.
 - In free roam, keep Better fist fights, Ground fight, Knockouts and Fist
   knockouts on. When the game puts you on top of your opponent, keep
-  pressing R2. Each sequence takes 8 to 24 connected punches on Standard and
-  15 to 40 on Brutal. Walking off early or taking a 2.5-second break ends the
-  sequence. The game controls when the animation ends.
+  pressing R2. Each sequence takes 6 to 11 connected punches on Standard and
+  9 to 15 on Brutal, fewer when you hit them before. Walking off early or
+  taking a 2.5-second break ends the sequence. The game controls when the
+  animation ends.
 - A completed finish keeps the opponent down while Agii tracks them.
   Fights > Mounted fatal chance starts at 10% and applies once at the end.
   Set it to 0% if you only want knockouts.

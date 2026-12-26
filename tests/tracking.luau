@@ -261,67 +261,27 @@ do
     check("Hold sweep is bounded and preserves foreign owners",#a.T.hold_list==1 and a.T.holds[id(2)].external)
 end
 do
-    local a,p,t=start()
-    a.cfg.nearby_on=true
-    a.T.track(id(2))
-    -- 1.0.2.1 answers with the address of a new list: how many at +8, 16-byte handles from +40
-    local at,list,asked,other=0x1F2_3456_7890,{h,h},nil,false
-    replies["PED::GET_PED_NEARBY_PEDS"]=function(_,buf)
-        assert(buffer.readu32(buf,0)==0 and buffer.readu32(buf,4)==0,"asked with a clean buffer")
-        buffer.writeu32(buf,0,at%2^32)
-        buffer.writeu32(buf,4,at//2^32)
-    end
-    vise.memory={read=function(address,size)
-        asked=address
-        if address~=0x1F2_3456_7890 then return nil end
+    -- (the game's list of people nearby: finder.luau)
+    local list={h,id(2)}
+    vise.memory={read=function(_,size)
         local b=buffer.create(size)
-        buffer.writeu32(b,if other then 16 else 8,#list)
-        buffer.writeu32(b,12,32)
-        if not other then buffer.writeu32(b,16,16) end
+        buffer.writeu32(b,8,#list)
         for i,k in list do buffer.writestring(b,24+i*16,k) end
         return b
     end}
-    local function look() a.Scan.nb_next=0 return a.Scan.nearby() end
-    check("Duplicate handles cannot validate the nearby list",not look() and asked==at)
-    list={id(70),id(71),h}
-    check("Strangers and one familiar face can't either",not look() and not a.S.tracked[id(70)])
-    at=0
-    check("No address, no read past it",not look())
-    at=0x1F2_3456_7890
-    for _=1,6 do look() end
-    check("The log says what the list looks like, once",not a.Scan.nb_off and not look()
-        and select(2,string.gsub(table.concat(p.logs),"can't be read yet",""))==1)
-    local hexed=string.gsub(h,".",function(c)return string.format("%02X",string.byte(c))end)
-    local dump=string.match(table.concat(p.logs,"\n"),"nearby list: [^\n]*") or ""
-    check("With enough to work out the layout from a log",string.find(dump,"0300000020000000",1,true)~=nil
-        and string.find(dump,"someone watched: "..string.sub(hexed,1,28),1,true)~=nil and #dump<230)
-    a.S.real+=100
-    list={h,id(2)}
-    check("Two distinct tracked NPCs confirm the list, however long it took",look())
-    list={h,id(2)}
-    for i=50,61 do table.insert(list,id(i)) end
-    local before=a.S.count
-    look()
-    check("A new crowd is taken in a few at a time",a.S.count==before+5 and a.Scan.nb_next<=a.S.real+0.11)
-    look() look()
-    check("Until everyone is watched",a.S.count==before+12 and a.S.tracked[id(61)]~=nil)
-    other=true
-    check("The count is found where VISE's menu reads it, too",look())
-    other=false
-    list={}
-    check("An empty list keeps the old finder going",not look())
-    for i=1,32 do list[i]=id(100+i) p.x[id(100+i)]=80 end
-    check("So does a full one",not look())
-    list={h,id(2)}
-    a.Scan.nb_next=0
+    local a,p,t=start()
+    a.cfg.nearby_on=true
+    p.target=nil
     for i=3,34 do a.T.track(id(i)) end
+    replies["PED::GET_PED_NEARBY_PEDS"]=function(_,buf) buffer.writeu32(buf,0,0x3456_7890) buffer.writeu32(buf,4,0x1F2) end
     p.writes=0
     a.S.now+=26
     a.Scan.nb_next=0
     a.Scan.nearby()
     a.U.watch_tick(t)
     check("Nearby records refresh even when the discovery budget is full",
-        a.S.tracked[h]==t and t.seen_t==a.S.now and p.writes==0 and #a.Scan.neighbours==0)
+        a.S.tracked[h]==t and t.seen_t==a.S.now and a.Scan.nb_ok and #a.Scan.neighbours==0 and p.hp[h]==100200)
+    vise.memory=nil
 end
 do
     local a,p=start()

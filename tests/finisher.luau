@@ -36,7 +36,8 @@ do
             and a.cfg.gun_damage==0.46 and a.cfg.limb_damage==0.38 and shots()==9)
     end
     check("Brutal keeps every gun under Standard",a.cfg.pi_body<0.85 and a.cfg.sm_body<0.8 and a.cfg.ri_body<1.1
-        and a.cfg.sg_body<1.3 and a.cfg.sn_body<2 and a.cfg.pi_head<0.8)
+        and a.cfg.sg_body<1.6 and a.cfg.sn_body<2)
+    check("But not in the head",a.cfg.pi_head>=1.2 and a.cfg.sm_head>=1.2 and a.cfg.ri_head>=1.5 and a.cfg.sg_head>=2.4)
     a.cfg.blood_amount=0.97
     local before=table.clone(a.cfg)
     local function click(label)
@@ -48,7 +49,7 @@ do
         error("Missing action "..label)
     end
     click("Standard shot damage")
-    before.pi_body,before.sm_body,before.ri_body,before.sg_body,before.sn_body,before.ot_body=0.85,0.8,1.1,1.3,2,1
+    before.pi_body,before.sm_body,before.ri_body,before.sg_body,before.sn_body,before.ot_body=0.85,0.8,1.1,1.6,2,1
     for key,value in before do assert(a.cfg[key]==value,key) end
     check("Shots shortcut puts only the damage back",shots()==9 and a.cfg.blood_amount==0.97)
     click("Standard (defaults)")
@@ -121,7 +122,7 @@ local function start(options)
     callbacks["agiis_euphoria.detector.v1"]({installed=true,loaded=true,venues=detectorRows})
     a.cfg.tough_on,a.cfg.guard_on,a.cfg.sucker_chance=false,false,0
     a.standard={a.cfg.ko_fist_min,a.cfg.ko_fist_max}
-    a.cfg.ko_fist_min,a.cfg.ko_fist_max=22,34 -- Brutal: the long version
+    a.cfg.ko_fist_min,a.cfg.ko_fist_max=15,22 -- Brutal: the long version
     tick(2)
     local t=a.S.tracked[opponent]
     if not p.ring then assert(t and t.buffer==100000 and p.hp==initial_hp+100000,"NPC setup") end
@@ -147,7 +148,7 @@ do
     a.cfg.mount_fatal=0
     hit(p,66755)
     check("Opening takedown stays nonlethal with the same maximum",
-        t.mount and t.mount.hits==1 and t.last_hp==100180 and p.hp==100180 and p.mx==100200)
+        t.mount and t.mount.hits==1 and t.last_hp==p.hp and p.hp>=100188 and p.hp<=100193 and p.mx==100200)
     tick(6)
     check("No fabricated punches or ragdoll between contacts",t.mount.hits==1 and p.writes==1
         and not calls["PED::_REQUEST_RAGDOLL_FOR_PED"] and not calls["PED::_BLOCK_PED_GETUP_FOR_TIME"]
@@ -161,14 +162,14 @@ do
     hit(p,35)
     local limit=t.mount.limit
     check("Four punches no longer finish a mount",t.mount.hits==4 and a.S.stats.kos==0 and not p.holds)
-    check("One threshold from 15 through 40 is chosen per mount",limit>=15 and limit<=40 and limit%1==0)
+    check("One threshold from 9 through 15 is chosen per mount",limit>=9 and limit<=15 and limit%1==0)
     mountedHits(p,limit-6)
     check("The target remains unchanged until the last hit but one",t.mount.hits==limit-2 and t.mount.limit==limit
         and a.S.stats.kos==0 and a.S.stats.kills==0 and p.hp>100000)
     local real=a.T.real(t)
     mountedHits(p,1)
     check("One punch before the end they are at the game's own line, so it can knock them out",t.mount.hits==limit-1
-        and t.low and p.hp==math.floor(p.mx/3)+4 and math.abs(real-a.T.real(t))<=12 and a.S.stats.kos==0)
+        and t.low and p.hp==math.floor(p.mx/3)+2 and math.abs(real-a.T.real(t))<=14 and a.S.stats.kos==0)
     mountedHits(p,1)
     check("Completed attack produces a single lasting fist knockout",
         not t.mount and t.mount_ko and t.state=="ko" and t.ko_cause=="fist" and not t.ko_dies
@@ -187,9 +188,15 @@ do
     callbacks.unload()
     check("Unloading releases the long KO and restores the maximum",p.mx==200 and calls["PED::_UNBLOCK_PED_GETUP"])
 end
-for _,limit in {15,40} do
+for _,limit in {6,11} do
     local a,p,t=start({hp=1,weapon=0})
     a.cfg.mount_fatal=0
+    local function usual(done)
+        local n=0
+        for _=1,60 do n+=a.F.mount_limit({ko_frac=done}) end
+        return n/60
+    end
+    if usual(0.9)>usual(0)*0.7 or usual(0)>a.cfg.ko_fist_max then error("Half out already, it has to take fewer punches on the ground") end
     a.F.mount_limit=function() return limit end
     mountedHits(p,limit-1)
     check("No early finish at "..(limit-1).." contacts even at one HP",a.T.real(t)==1 and t.mount.limit==limit
@@ -246,6 +253,7 @@ do
         return true
     end
     a.cfg.rocked_chance,a.cfg.ko_lucky,a.cfg.give_up=0,0,0
+    t.need_fist=12
     hit(p,40)
     replies["PED::GET_PED_LAST_DAMAGE_BONE"]=function(_,out)
         buffer.writeu32(out,0,0x34C53E77)
@@ -257,7 +265,7 @@ do
     p.flat,p.paired,p.seat=true,true,0.54
     hit(p,66755)
     check("The logged 66,755 damage can be held on a mounted pose even if ground height disagrees",
-        t.mount and t.mount.hits==1 and not t.rag_lock and p.hp==100123 and a.S.stats.kos==0)
+        t.mount and t.mount.hits==1 and not t.rag_lock and p.hp==100129 and a.S.stats.kos==0)
 end
 do
     local a,p,t=start({hp=1})
@@ -366,7 +374,7 @@ do
     local slot=t.mount
     callbacks.unload()
     check("Unload removes an active finisher and just its original buffer",slot and not t.mount
-        and p.mx==200 and p.hp==180 and a.S.stats.kos==0)
+        and p.mx==200 and p.hp>=188 and p.hp<=193 and a.S.stats.kos==0)
 end
 for _,key in {"ground_fight","fight_on","ko_on","fist_ko"} do
     local a,p,t=start()

@@ -95,10 +95,10 @@ do
     a.Scan.near()
     check("Neither melee nor proximity reacquires a released foreign NPC", noReaction(a) and p.writes==0)
     p.distance=150
-    runTicks(50)
+    runTicks(15)
     check("Distance does not expire a confirmed conflict", p.writes==0 and a.T.holds[h].external)
     replies["PED::GET_MELEE_TARGET_FOR_PED"], replies["PED::GET_CLOSEST_PED"] = no, no
-    runTicks(40)
+    runTicks(35)
     check("Settled health ends the hold after a few seconds", not a.T.holds[h] and a.T.tries[h]==1 and p.writes==0)
     a.T.hold(h, true)
     p.hp, p.mx = 250, 250
@@ -120,12 +120,25 @@ do
     end
     check("Nor is a boss with thousands of health", a.T.holds[h] and p.writes==0)
     p.hp, p.mx = 250, 250
-    a.T.tries[h] = 4
-    for i=1,100 do
+    a.T.tries[h] = 6
+    a.T.holds[h].at = a.S.real
+    for i=1,5 do
         a.S.real += 5
         a.T.sweep_holds()
     end
-    check("Four tries at most", a.T.holds[h] and p.writes==0)
+    check("After many times it takes half a minute", a.T.holds[h] and p.writes==0)
+    for i=1,3 do
+        a.S.real += 5
+        a.T.sweep_holds()
+    end
+    check("But nobody is given up for good", not a.T.holds[h] and a.T.tries[h]==7 and p.writes==0)
+    a.S.reject[h] = nil
+    a.T.track(h)
+    check("They are watched again, without hidden health", a.S.tracked[h]~=nil and a.S.tracked[h].buffer==0
+        and p.hp==250 and p.mx==250 and p.writes==0)
+    a.T.hold(h, true)
+    a.T.forget(a.S.tracked[h], true, "idle")
+    a.T.tries[h] = nil
     p.exists=false
     a.S.real+=3
     a.T.sweep_holds()
@@ -153,7 +166,11 @@ do
     a,p,t = start({death_buffer=0})
     p.mx=350
     a.U.ped(t)
-    check("Maximum-only change hands off an unbuffered NPC", noReaction(a) and p.mx==350 and p.hp==200 and p.writes==0)
+    check("Without hidden health a new maximum is just that", a.S.tracked[h]==t and t.base_max==350 and t.owned_max==350
+        and t.last_hp==200 and t.state=="watch" and p.mx==350 and p.hp==200 and p.writes==0)
+    p.hp,p.mx=90,150
+    a.U.ped(t)
+    check("Health that came with it isn't a hit", a.S.tracked[h]==t and t.last_hp==90 and t.wounds==0 and p.writes==0)
     a,p,t = start()
     p.hp,p.mx=100150,250
     a.U.ped(t)
@@ -265,17 +282,20 @@ do
     p.distance=75
     replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
     runTicks(30)
-    check("A replacement maximum while off prevents a quick reacquisition",a.T.holds[h].external and p.writes==0)
+    check("A new maximum while it was off: they take a few seconds longer",not a.T.holds[h] and p.writes==0)
     a,p,t=start()
     toggle()
-    p.distance=75
-    replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
     toggle()
-    runTicks(30)
-    check("Ordinary switch-off hold clears after separation", not a.T.holds[h])
-    p.distance=1
-    a.T.track(h)
-    check("NPCs returning after separation can be tracked",a.S.tracked[h] and p.hp==100200)
+    runTicks(10)
+    check("Off and on again: left alone for a moment",a.T.holds[h] and not a.S.tracked[h])
+    runTicks(40)
+    check("Then the people next to you are watched again",a.S.tracked[h] and not a.T.holds[h] and p.hp==100200)
+    a,p,t=start()
+    toggle()
+    runTicks(100)
+    toggle()
+    runTicks(15)
+    check("Off for longer: as soon as it's back on",a.S.tracked[h] and p.hp==100200)
     a,p,t=start()
     p.hp,p.mx=250,250
     toggle()
@@ -324,7 +344,10 @@ do
     runTicks(30)
     toggle()
     runTicks(30)
-    check("A rejected reset at switch-off never resumes after re-enable",p.writes==0 and p.mx==250 and not a.T.cleanup[h])
+    runTicks(30)
+    check("A rejected reset at switch-off never resumes after re-enable",not a.T.cleanup[h] and a.S.tracked[h].base_max==250)
+    a.T.forget(a.S.tracked[h],true,"idle")
+    check("Watched again they keep their new maximum",p.hp==250 and p.mx==250)
     a,p,t=start()
     p.refuseMax=true
     a.T.forget(t,true)
