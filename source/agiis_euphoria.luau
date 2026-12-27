@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.6.3 for GTA VI 1.0.2.1 under VISE
+-- Agii's Euphoria v7.6.4 for GTA VI 1.0.2.1 under VISE
 -- Install scripts/ and plugins/ together. The VISE detector is plugins/AgiisCompatibility.asi.
 -- Made by Agnar, with some help from Claude.
 --
@@ -20,7 +20,7 @@
 --   Blood:  wounds bleed, drip on the ground as people move, and people bleed out.
 --   Cars:   what happens to someone you hit depends on how fast you were going.
 --
--- v7.6.3: everyone near you is watched at once, fist fights and takedowns, and shot in the head they get up again.
+-- v7.6.4: people finish getting up, knives and holds play out, nobody is unkillable, and Brutal's guns are strong again.
 --         CHANGELOG.md has every version.
 --
 -- Keys:   F1 opens the menu, on a controller hold R1 and press D-pad Up (change them on the menu's
@@ -34,7 +34,7 @@
 -- rate some frames get no menu: tick_hz = 240 fixes it.
 
 local TAG = "agiis_euphoria: "
-local LIB_VERSION = "7.6.3"
+local LIB_VERSION = "7.6.4"
 local VERSION = LIB_VERSION
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
@@ -542,8 +542,8 @@ local DEFAULTS = {
 }
 -- each gun type: head (how deadly a headshot is), body (damage), down (knockdown), bleed; 1 = normal
 local GUN_DEFAULTS = {
-	pi = { 1.4, 0.85, 0.8, 0.9 }, sm = { 1.4, 0.8, 0.7, 0.9 }, ri = { 1.8, 1.1, 1.1, 1.2 },
-	sg = { 2.4, 1.6, 2.0, 1.4 }, sn = { 2.5, 2.0, 1.8, 1.5 }, ot = { 1.5, 1.0, 1.0, 1.0 },
+	pi = { 1.1, 0.85, 0.8, 0.9 }, sm = { 1.1, 0.8, 0.7, 0.9 }, ri = { 1.5, 1.1, 1.1, 1.2 },
+	sg = { 2.4, 1.6, 2.0, 1.4 }, sn = { 2.5, 2.0, 1.8, 1.5 }, ot = { 1.2, 1.0, 1.0, 1.0 },
 }
 for g, v in GUN_DEFAULTS do
 	DEFAULTS[g .. "_head"], DEFAULTS[g .. "_body"], DEFAULTS[g .. "_down"], DEFAULTS[g .. "_bleed"] = v[1], v[2], v[3], v[4]
@@ -578,7 +578,7 @@ OLD_DEFAULTS.spine_chance = { 0.5, 0.6, 0.7, 0.85 }
 OLD_DEFAULTS.seizure_chance = { 0.6, 0.5 }
 OLD_DEFAULTS.trail_max = { 60, 90 } -- v7.0 (lag where people bled)
 -- which changes of the standards the settings have seen (Compat.renew)
-local REV = 5
+local REV = 6
 -- settings older versions left in the file
 local STALE_KEYS = { "corpse_slide", "stagger_force", "stagger_gap_s", "stagger_pulse_ms", "stumble_chance",
 	"stumble_max_s", "stumble_min_s", "head_survive_chance", "headshot_instant", "headshot_mult", "downed_native",
@@ -982,7 +982,7 @@ local function apply_values(values: { [string]: any })
 end
 
 -- Presets leave the general shot damage alone and change what each gun does (the Guns tab). Their numbers for
--- shots to the head are in the compat file (Compat.HEADS).
+-- shots to the head are in the compat file (Compat.HEADS), and so is all of Brutal's (Compat.BRUTAL).
 local PRESETS = {
 	{
 		name = "Realistic",
@@ -1026,10 +1026,7 @@ local PRESETS = {
 			w_shock = 3.5, w_stagger = 4.0, w_down = 5.0, w_freeze = 2.0, head_min_s = 8.0,
 			head_max_s = 20.0, w_hs_seize = 4.5, w_hs_down = 4.0, survive_chance = 0.8, crit_min_s = 60.0,
 			crit_max_s = 150.0, spine_chance = 0.9, spine_min_s = 80.0, spine_max_s = 180.0, spine_fatal = 0.25,
-			pi_body = 0.7, pi_down = 0.9, pi_bleed = 1.0, sm_body = 0.7, sm_down = 0.8,
-			sm_bleed = 1.0, ri_body = 1.0, ri_down = 1.2, ri_bleed = 1.3,
-			sg_down = 2.2, sg_bleed = 1.5, sn_body = 1.7, sn_bleed = 1.6, ot_body = 0.9, ot_down = 1.1,
-			ot_bleed = 1.1, hurt_s = 150.0, tough_chance = 0.55, wound_fatal = 0.2, wound_pass_out = 0.25,
+			hurt_s = 150.0, tough_chance = 0.55, wound_fatal = 0.2, wound_pass_out = 0.25,
 			downed_finish = 0.1, buckle_chance = 0.65, beg_chance = 0.6, reach_chance = 0.8, crawl_chance = 0.85,
 			look_hand_chance = 0.85, posture_chance = 0.9, seizure_chance = 0.95, seizure_max_s = 24.0,
 			daze_fall = 0.5, car_seizure = 0.5, panic_chance = 0.35, shock_chance = 0.4, head_reflex = 0.7,
@@ -1045,6 +1042,9 @@ for _, p in PRESETS do
 		p.values[k] = v
 	end
 	p.values.sg_body = compat.SHOTGUN[p.values.slump_s]
+end
+for k, v in compat.BRUTAL do
+	PRESETS[3].values[k] = v
 end
 
 -------------------------------------------------------------------------------------------------
@@ -1353,6 +1353,11 @@ function N.max_health(h: string): number?
 	return nil
 end
 
+-- What the game says it holds can be a point off what it was told: it rounds.
+function N.near(a: number?, b: number): boolean
+	return a ~= nil and math.abs(a - b) <= 3
+end
+
 function N.set_health(h: string, hp: number)
 	call("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", h, math.floor(hp), ZERO_HANDLE, false, false)
 end
@@ -1364,7 +1369,7 @@ function N.set_max_health(h: string, hp: number, previous: number?)
 		-- The entity setter and ped setter run separately. Stop if somebody
 		-- assigned a different maximum between them.
 		local seen = N.max_health(h)
-		if seen ~= previous and seen ~= hp then return end
+		if seen ~= previous and not N.near(seen, hp) then return end
 	end
 	call("PED::SET_PED_MAX_HEALTH", "h,i32->", h, math.floor(hp))
 end
@@ -2001,7 +2006,8 @@ function T.sweep_holds()
 			-- health, and they are watched again (after 2, 4, 8, 16 and then 30 s each time; from the
 			-- third time on without hidden health). Someone nobody watches doesn't react to anything.
 			local hp, mx = N.health(h), N.max_health(h)
-			if finite(hp) and finite(mx) and hp > 0 and hp <= mx and (mx <= 1000 or T.leftover(mx)) then
+			if finite(hp) and finite(mx) and hp > 0 then hp, mx = T.unhide(h, hp, mx) end
+			if finite(hp) and finite(mx) and hp > 0 and hp <= mx and mx <= 1000 then
 				done = hp == hold.hp and mx == hold.mx
 				hold.hp, hold.mx = hp, mx
 				if done then T.tries[h] = (T.tries[h] or 0) + 1 end
@@ -2055,13 +2061,15 @@ end
 -- A jump from buffered HP back into ordinary HP can be a reset even when
 -- the other script has not assigned its maximum yet.
 function T.health_changed(t, hp: number, mx: number): boolean
-	if mx ~= t.owned_max then
+	if not N.near(mx, t.owned_max) then
 		return true
 	end
+	t.owned_max = mx
 	-- A hit just below the 1,000 HP buffer is ordinary lethal damage.
 	-- Only treat a fall deep into the buffer as an HP-only reset.
+	-- (A third of the maximum: that's the game's own critical hit. H.read sees to it.)
 	local low = math.min(t.buffer * 0.5, math.max(1000, t.base_max + t.extra))
-	return t.buffer >= 1000 and hp > 0 and hp <= low
+	return t.buffer >= 1000 and hp > 0 and hp <= low and not N.near(hp, math.floor(mx / 3))
 end
 
 function T.check_health(t, hp: number): boolean
@@ -2094,16 +2102,18 @@ function T.reset_max(t): boolean
 	local h = t.handle
 	local before = N.max_health(h)
 	if not finite(before) or before <= 0 then return false end
-	if before ~= t.base_max then
-		if before ~= t.owned_max then return false end
+	t.max_pending = false
+	if not N.near(before, t.base_max) then
+		if not N.near(before, t.owned_max) then return false end
 		N.set_max_health(h, t.base_max, before)
 		local after = N.max_health(h)
-		if after ~= t.base_max and after ~= before then return false end
-		t.max_pending = after ~= t.base_max
-	else
-		t.max_pending = false
+		if not N.near(after, t.base_max) then
+			t.max_pending = N.near(after, before) -- it didn't take
+			return t.max_pending
+		end
+		before = after
 	end
-	if not t.max_pending then t.owned_max = t.base_max end
+	t.base_max, t.owned_max = before, before
 	return true
 end
 
@@ -2158,14 +2168,12 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 		external = external or not finite(hp) or hp <= 0 or not finite(mx) or mx <= 0
 			or T.health_changed(t, hp, mx)
 		if not external and t.owned_max > t.base_max then
-			-- Never subtract a stale buffer or use a cached HP reading.
-			local installed = if t.low then t.buffer else t.owned_max - t.base_max - t.extra
 			-- A buffered NPC can be released between a hit and its reaction.
 			-- Never turn an ambiguous subtraction into a forced one-HP write.
-			local target = math.min(t.base_max, if hp > installed then hp - installed else hp)
+			local target = math.min(t.base_max, if hp > t.buffer then hp - t.buffer else hp)
 			if T.reset_max(t) then
 				local current = N.health(h)
-				if N.max_health(h) == t.owned_max and (current == hp or current == math.min(hp, t.base_max)) then
+				if N.max_health(h) == t.owned_max and (N.near(current, hp) or N.near(current, math.min(hp, t.base_max))) then
 					if current ~= target then N.set_health(h, target) end
 				else
 					external = true
@@ -2177,16 +2185,11 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 			and hp > 0 and hp <= t.base_max and t.buffer >= 1000 then
 			-- Only HP was reset. Removing our known maximum cannot clamp that HP.
 			T.reset_max(t)
-		elseif external and reason ~= "zone" and t.buffer >= 1000 and finite(hp) and finite(mx) and mx > 0
-			and hp > t.buffer * 0.5 and hp <= t.owned_max and math.abs(t.last_hp - hp) <= 1000 then
-			-- Only the maximum was changed: our hidden health is still in there, and nothing could kill them.
-			local own = mx - (t.owned_max - t.base_max - t.extra)
-			if own >= 1 and own <= 1000 then
-				N.set_max_health(h, own, mx)
-			else
-				own = mx
-			end
-			N.set_health(h, math.clamp(hp - t.buffer, 1, math.max(1, own)))
+		end
+		if external and reason ~= "zone" then
+			-- Whatever happened to them: nobody keeps hidden health of ours. Nothing could kill them then.
+			local now, top = N.health(h), N.max_health(h)
+			if finite(now) and finite(top) then T.unhide(h, now, top, t.buffer) end
 		end
 	end
 	if external then
@@ -2237,25 +2240,25 @@ end
 
 -- The second return value stops all fallback writes when the observed
 -- values belong to neither the original snapshot nor our attempted write.
-function T.try_buffer(h: string, mx: number, hp: number, b: number, old: number?): (boolean, boolean)
+function T.try_buffer(h: string, mx: number, hp: number, b: number, old: number?): (boolean, boolean, number)
 	if b <= 0 or not finite(b) or math.max(mx, hp) + b > 2147483647 then
-		return false, false
+		return false, false, mx
 	end
 	local priorMax, priorHP = mx + (old or 0), hp + (old or 0)
-	if N.max_health(h) ~= priorMax or N.health(h) ~= priorHP then return false, true end
+	if not N.near(N.max_health(h), priorMax) or N.health(h) ~= priorHP then return false, true, mx end
 	N.set_max_health(h, mx + b, priorMax)
-	local actual = N.max_health(h)
-	if actual ~= mx + b then return false, actual ~= priorMax end
+	local actual = N.max_health(h) or 0
+	if not N.near(actual, mx + b) then return false, not N.near(actual, priorMax), mx end
 	N.set_health(h, hp + b)
 	local check = N.health(h)
-	if N.max_health(h) ~= mx + b then return false, true end
+	if N.max_health(h) ~= actual then return false, true, mx end
 	-- (someone with more health than their maximum gets cut down to it)
-	if finite(check) and check > b and check <= hp + b + 1 then return true, false end
+	if finite(check) and check > b and check <= hp + b + 1 then return true, false, actual end
 	-- It didn't take. Our maximum comes off again, or nobody could ever kill them.
-	N.set_max_health(h, priorMax, mx + b)
-	if N.max_health(h) ~= priorMax then return false, true end
+	N.set_max_health(h, priorMax, actual)
+	if not N.near(N.max_health(h), priorMax) then return false, true, mx end
 	if N.health(h) ~= priorHP then N.set_health(h, priorHP) end
-	return false, false
+	return false, false, mx
 end
 
 -- Puts the hidden health on (or more of it, on a retry). Some people refuse it at first.
@@ -2272,12 +2275,12 @@ function T.apply_buffer(t: { [string]: any })
 	t.buf_tries += 1
 	for _, b in { want, 100000, 30000, 1000 } do
 		if b <= want and b > t.buffer then
-			local accepted, changed = T.try_buffer(h, mx, hp, b, t.buffer)
+			local accepted, changed, now = T.try_buffer(h, mx, hp, b, t.buffer)
 			if changed then
 				T.forget(t, true, "external")
 				return
 			elseif accepted then
-				t.buffer, t.owned_max = b, mx + b
+				t.buffer, t.owned_max = b, now
 				break
 			end
 		end
@@ -2320,13 +2323,27 @@ end
 
 T.OWN = { 100000, 250000, 30000 } -- the hidden health the menu offers, but not the smallest: that could be anyone's
 
--- an ordinary maximum with exactly our number on top: what it was, and our number
-function T.leftover(mx: number): (number?, number)
-	for _, b in T.OWN do
-		if mx - b >= 50 and mx - b <= 1000 then return mx - b, b end
+-- Hidden health of ours on someone nobody watches (VISE stopped the script, or a cutscene or another mod got in
+-- between) comes off: with it nobody could ever kill them. Numbers that aren't ours stay as they are.
+-- b: how much it was, if that's known. Returns the health and the maximum they have now.
+function T.unhide(h: string, hp: number, mx: number, b: number?): (number?, number?)
+	local own, on = mx, b ~= nil and b >= 1000 and hp > b and hp - b <= 1000
+	for _, o in T.OWN do
+		if mx - o >= 50 and mx - o <= 1000 then own = mx - o end
+		if not b and math.abs(hp - o) <= 1000 then b = o end
 	end
-	return nil, 0
+	on = on or (own <= 1000 and hp >= 10000) -- (nobody with an ordinary maximum has five digits of health)
+	if own == mx and not on then return hp, mx end
+	if own ~= mx then N.set_max_health(h, own, mx) end
+	if on then N.set_health(h, math.clamp(if b ~= nil and hp - b <= 1000 then hp - b else own, 1, own)) end
+	local now, max = N.health(h), N.max_health(h)
+	T.hid += 1
+	if T.hid <= 5 then
+		log(string.format("hidden health left on someone came off: %d of %d, now %s of %s", hp, mx, tostring(now), tostring(max)))
+	end
+	return now, max
 end
+T.hid = 0
 
 function T.track(h: string, first: boolean?)
 	if not cfg.enabled or h == S.player or T.holds[h] or T.cleanup[h] or S.corpse_set[h] then return end
@@ -2378,26 +2395,19 @@ function T.track(h: string, first: boolean?)
 		return
 	end
 
-	-- Hidden health of ours that stayed on (VISE stopped the script, or another mod got in between) comes off
-	-- first: with it nobody could ever kill them.
-	local own, b = T.leftover(mx)
-	if own then
-		N.set_max_health(h, own, mx)
-		N.set_health(h, math.clamp(if hp > b then hp - b else hp, 1, own))
-		hp, mx = N.health(h), N.max_health(h)
-		if not finite(hp) or not finite(mx) or hp <= 0 or mx <= 0 then
-			S.reject[h] = S.now + 5
-			return
-		end
-		log_once("leftover", string.format("hidden health left from before came off someone (health %d of %d now)", hp, mx))
+	hp, mx = T.unhide(h, hp, mx) -- (left from before)
+	if not finite(hp) or not finite(mx) or hp <= 0 or mx <= 0 then
+		S.reject[h] = S.now + 5
+		return
 	end
 	-- Any other maximum above the smallest fallback buffer can be another mod's
 	-- deliberate setting. Never guess its base.
 	local add_health = mx <= 1000 and (T.tries[h] or 0) < 2 -- (twice it didn't stay on: they go without)
-	local extra = 0
+	local extra, owned = 0, mx
 	if add_health and cfg.tough_on and chance(cfg.tough_chance) then
 		extra = math.max(0, math.floor(hp * (rand_range(cfg.tough_min, cfg.tough_max) - 1)))
-		local accepted, changed = T.try_buffer(h, mx, hp, extra)
+		local accepted, changed, now = T.try_buffer(h, mx, hp, extra)
+		owned = now
 		if changed then
 			T.hold(h, true)
 			return
@@ -2429,7 +2439,7 @@ function T.track(h: string, first: boolean?)
 		buf_retry_t = -1,
 		dmg_mod = false,
 		base_max = mx, -- the ped's own max health
-		owned_max = mx + extra, -- last verified maximum, including our bonuses
+		owned_max = owned, -- last verified maximum, including our bonuses
 		extra = extra, -- toughness health we added
 		brave = rand(), -- 0: a coward, 1: fearless
 		stand_h = nil,
@@ -2550,7 +2560,6 @@ function T.track(h: string, first: boolean?)
 		disarmed = false,
 		after_done = false,
 		floor_until = 0, -- knocked down in a fight until then
-		slip_checked = false,
 		snap_until = 0,
 		face_hits = 0,
 		drip_n = 0,
@@ -2677,7 +2686,7 @@ T.revive_works = nil :: boolean?
 T.revive_fails = 0
 function T.revive(h: string, t: { [string]: any }?): boolean
 	if not cfg.enabled or T.holds[h] or T.cleanup[h] or C.blocked(h) then return false end
-	if t and (S.tracked[h] ~= t or N.max_health(h) ~= t.owned_max) then return false end
+	if t and (S.tracked[h] ~= t or not N.near(N.max_health(h), t.owned_max)) then return false end
 	local nl = Nl.saves(t) -- a rubber bullet: nobody dies of it, whatever the rules below say
 	if not (cfg.revive_on or nl) or T.revive_works == false or S.player == nil or S.now - S.shot_t > 1.5
 		or (t == nil and S.count >= K.MAX_TRACKED and not (nl and T.make_room())) then
@@ -3684,7 +3693,7 @@ M.save_tab = 0
 --@MORE@
 M.MORE = {
 	["@Arm pushes"] = "Seizures, the head reflex and crawling move arms and legs with small pushes. 'working' means the pushes move the limbs here; 'some: shake' means some people tremble instead.",
-	["@Brutal"] = "Brutal goes past the defaults: every gun does less damage (its values are on the Guns tab), so people live longer through their wounds, with more seizures, crawling and screaming, and more blood (harder on the PC). Loading a preset changes many settings; save yours first with Save as...",
+	["@Brutal"] = "Brutal goes past the defaults: every gun hits harder and knocks people down sooner (its values are on the Guns tab), and they hold on longer before they die, with more seizures, crawling and screaming, and more blood (harder on the PC). Loading a preset changes many settings; save yours first with Save as...",
 	["@Standard (defaults)"] = "Resets gameplay to Standard. Your menu key, the menu look and your named saves are kept. To change only body and limb damage, use Standard shot damage on the Shots tab.",
 	["@Finder"] = "'game list' means the game's own list of people nearby works. 'old finder' means it can't be read right now, so the mod looks around you point by point instead. That misses many people.",
 	["@Hidden health"] = "Hidden health keeps people alive while their wound plays out (stumbling, crawling, bleeding). This line says how much people got and if it worked.",
@@ -3703,13 +3712,14 @@ M.MORE = {
 	["@Save as..."] = "Opens a box to type a name (Enter saves, Esc cancels). Using a name again saves over it. Up to 12 saves. Each save shows below: highlight it, Enter loads it, F deletes it.",
 	["@Your files"] = "Every save is also a file, in mods/AgiisEuphoria/Saves in your VISE folder. To share one, send that file. To use one you got, put it in that folder and choose Look for new files, or start the game again. settings.json in the folder above is always a copy of your settings as they are now.",
 	["@Criticals"] = "'on' means the game keeps the switch. 'came through' counts critical hits that happened all the same; the mod takes those as one very hard hit. 'not possible here' means your version of the game doesn't keep the switch.",
+	blade_damage = "How much a stab does. The blood and the scream come at once, the rest when your arm is back: they flinch, buckle, go down or run. Hold someone or take them down with a knife, and the game finishes its move first. Its knife takedowns kill.",
 	bleed_trails = "Bleeding people leave small drops on the ground while they move: walking, staggering, crawling. Worse wounds drip more often; an artery drips about twice a second.",
 	buckle_on = "After a second or later wound the knees can buckle: they dip, catch themselves, stagger to the side and then either go down or keep going. The weaker they are, the more likely they go down.",
 	crawl_force = "How far each pull of a crawl drags the body. The mod adjusts it by itself; this slider makes every pull stronger or weaker on top.",
 	crawl_on = "Experimental. People lying on the ground drag themselves away from you with their arms, leaving drops of blood behind if they bleed. The mod learns the right strength on the first few.",
 	daze_on = "Hard hits to the head can concuss: they get up staggering, hold the side of their head now and then, scream and moan, fall over, and some keep fighting.",
 	death_buffer = "Hidden health keeps people alive while their wound plays out: a shot person can stagger, crawl or bleed out instead of dying at once. Off: the game decides who dies. Higher keeps them alive through bigger hits.",
-	downed_finish = "How often a body shot finishes off someone already on the ground. Headshots finish them 2.5 times as often; arm and leg shots spare them if Limb hit spares is on.",
+	downed_finish = "How often a body shot finishes off someone already on the ground. Every further one makes it likelier, and the sixth always does. A stab does it three times as often, and a headshot nearly always. Arm and leg shots spare them if Limb hit spares is on.",
 	drip_for = "Every punch to the head starts the time over. They drip wherever they go: fighting on, walking off, running, lying there. On the move that leaves a trail.",
 	hurt_s = "Someone you shot or beat up doesn't walk off as if nothing happened: slow, limping, a stumble now and then, a hand on the wound (on the head after a headshot). More wounds make it worse and start the time over.",
 	drip_kind = "Small uses the game's small blood marks (experimental). If you don't see any drops, pick Pool: small pools instead.",
@@ -4683,7 +4693,7 @@ local TABS: { { any } } = {
 		end, "Loads Cinematic: slow motion, big falls, long staggers."),
 		Ac("Brutal", function()
 			M.load_preset(3)
-		end, "Loads Brutal: even longer, more gruesome, more blood."),
+		end, "Loads Brutal: guns hit harder, people hold on longer, more blood."),
 		Ac("Standard (defaults)", M.load_defaults, "Resets all gameplay settings to Standard after confirmation. Keeps your key and named saves."),
 		Hd("Sharing"),
 		In("files", "Your files"),

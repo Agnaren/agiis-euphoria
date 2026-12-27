@@ -20,7 +20,7 @@ MAIN = "agiis_euphoria.luau"
 LIB = "lib/agiis_euphoria_reactions.luau"
 COMPAT = "lib/agiis_euphoria_compat.luau"
 SCRIPTS = (MAIN, LIB, COMPAT)
-VERSION = "7.6.3"
+VERSION = "7.6.4"
 LIMIT = 262_144
 
 

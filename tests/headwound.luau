@@ -405,10 +405,10 @@ do
         kills[i]=row
     end
     local function near(x,y)return math.abs(x-y)<0.006 end
-    check("Standard: 4 in 5 pistol headshots kill at once, it was 2 in 5",near(kills[0][1],0.8) and kills[0][3]>=1)
+    check("Standard: about 3 in 5 pistol headshots kill at once, it was 4 in 5",near(kills[0][1],0.575) and near(kills[0][3],0.875))
     check("And the second one always",kills[0].most==2 and kills[1].most==2 and kills[2].most==3)
     check("A shotgun always kills with the first one",kills[0][4]>=1 and kills[1][4]>=1 and kills[2][4]>=1 and kills[3][4]>=1)
-    check("Brutal: two in three, it was 1 in 40",near(kills[3][1],0.65) and near(kills[3][3],0.875) and kills[3][4]>=1)
+    check("Brutal: the same, it was two in three",near(kills[3][1],0.575) and near(kills[3][3],0.875) and kills[3][4]>=1)
     check("Realistic kills most, Cinematic least",kills[1][1]>kills[3][1] and kills[2][1]<kills[0][1])
     check("Snipers always",kills[0][5]>=1 and kills[1][5]>=1 and kills[2][5]>=1 and kills[3][5]>=1)
     local b=kills[3]
@@ -419,6 +419,8 @@ do
     local GUNS={"pi_head","sm_head","ri_head","sg_head","ot_head"}
     local OLD={[1]={0.5,0.6,0.8,0.9,1.2,1.5,1.0},[2]={0.2,0.3,0.8,0.9,1.2,1.5,1.0},[3]={0.05,0.45,0.5,0.6,0.9,1.2,0.7},[0]={0.1,0.45,0.8,0.9,1.2,1.5,1.0}}
     local FRESH={"hs_again","hs_ups_min","hs_ups_max","hs_out_min_s","hs_out_max_s"}
+    local BRUTAL={pi_body=0.7,pi_down=0.9,pi_bleed=1.0,sm_body=0.7,sm_down=0.8,sm_bleed=1.0,ri_body=1.0,ri_down=1.2,ri_bleed=1.3,sg_down=2.2,
+        sg_bleed=1.5,sn_body=1.7,sn_down=1.8,sn_bleed=1.6,ot_body=0.9,ot_down=1.1,ot_bleed=1.1} -- from 7.5.6 to 7.6.3
     local function was(i)
         local v=table.clone(a.defaults)
         if i>0 then for k,x in a.presets[i].values do v[k]=x end end
@@ -427,10 +429,12 @@ do
         v.head_max=if i==1 then 2 else 3
         v.sg_body=({2.2,1.4,1.1,[0]=1.3})[i]
         for _,k in FRESH do v[k]=a.defaults[k] end
+        if i==3 then for k,x in BRUTAL do v[k]=x end end
         return v
     end
     local KEYS={"head_instant","head_fatal_chance","head_max","sg_body",table.unpack(GUNS)}
     for _,k in FRESH do table.insert(KEYS,k) end
+    for k in BRUTAL do table.insert(KEYS,k) end
     local function wants(i,k)local x=if i>0 then a.presets[i].values[k] else nil return if x~=nil then x else a.defaults[k] end
     for i=0,3 do
         local v=was(i)
@@ -438,12 +442,12 @@ do
         local good=true
         for _,k in KEYS do good=good and a.same(v[k],wants(i,k)) end
         check("Settings on "..(if i==0 then "Standard" else a.presets[i].name).." get its new numbers",good)
-        a.compat.renew(v,5,true,a.defaults)
+        a.compat.renew(v,6,true,a.defaults)
         local still=true
         for _,k in KEYS do still=still and a.same(v[k],wants(i,k)) end
         check("Only once",still)
         local old=was(i)
-        check("Someone who goes back to the old ones keeps them",a.compat.renew(old,5,true,a.defaults)==0 and a.same(old.head_instant,OLD[i][1]))
+        check("Someone who goes back to the old ones keeps them",a.compat.renew(old,6,true,a.defaults)==0 and a.same(old.head_instant,OLD[i][1]))
     end
     local v=was(3)
     v.head_instant,v.pi_head=0.9,0.5
@@ -464,16 +468,17 @@ do
     check("Even one from before the wall slump",a.same(v.head_instant,0.5) and a.same(v.head_fatal_chance,1) and v.hs_ups_max==5)
     v={head_instant=0.1,head_fatal_chance=0.45,pi_head=0.8}
     a.compat.renew(v,nil,false,a.defaults)
-    check("One from Standard gets Standard's",a.same(v.head_instant,0.5) and a.same(v.head_fatal_chance,0.6) and a.same(v.pi_head,1.4) and v.hs_ups_max==nil)
+    check("One from Standard gets Standard's",a.same(v.head_instant,0.5) and a.same(v.head_fatal_chance,0.6) and a.same(v.pi_head,1.1) and v.hs_ups_max==nil and v.pi_body==nil)
 
     -- 7.6.2's own numbers
     local LAST={[0]={head_max=3,pi_head=0.8,sm_head=0.9,ri_head=1.2,sg_head=1.5,ot_head=1.0,sg_body=1.3,ko_fist_min=7,ko_fist_max=11},
         [1]={sg_head=2.0,sg_body=2.2,ko_fist_min=5,ko_fist_max=8},[2]={sg_head=1.3,sg_body=1.4,ko_fist_min=8,ko_fist_max=13},
-        [3]={sg_head=1.8,sg_body=1.1,ko_fist_min=10,ko_fist_max=16}}
+        [3]={sg_head=1.8,sg_body=1.1,pi_head=1.2,sm_head=1.2,ot_head=1.2,ko_fist_min=10,ko_fist_max=16}}
     local function last(i)
         local old=table.clone(a.defaults)
         if i>0 then for k,x in a.presets[i].values do old[k]=x end end
         for k,x in LAST[i] do old[k]=x end
+        if i==3 then for k,x in BRUTAL do old[k]=x end old.pi_head,old.sm_head,old.ot_head=1.2,1.2,1.2 end
         old.sucker_chance,old.daze_at,old.daze_fight=0.1,0.7,0.4
         return old
     end
@@ -484,13 +489,53 @@ do
         for k in LAST[i] do good=good and a.same(v[k],wants(i,k)) end
         for _,k in KEYS do good=good and a.same(v[k],wants(i,k)) end
         check("7.6.2's settings on "..(if i==0 then "Standard" else a.presets[i].name).." get today's numbers",good)
-        check("Once",a.compat.renew(v,5,true,a.defaults)==0 and a.compat.renew(last(i),5,true,a.defaults)==0)
+        check("Once",a.compat.renew(v,6,true,a.defaults)==0 and a.compat.renew(last(i),6,true,a.defaults)==0)
     end
     v=last(0)
     v.pi_head,v.sg_body,v.ko_fist_max,v.sucker_chance=0.6,2,30,0.3
     a.compat.renew(v,4,true,a.defaults)
     check("What the player changed in 7.6.2 stays",a.same(v.pi_head,0.6) and a.same(v.sg_body,2) and v.ko_fist_min==7 and v.ko_fist_max==30
-        and a.same(v.sucker_chance,0.3) and a.same(v.sm_head,1.4) and v.head_max==2)
+        and a.same(v.sucker_chance,0.3) and a.same(v.sm_head,1.1) and v.head_max==2)
+
+    -- 7.6.3's own numbers
+    local function now(i)
+        local old=table.clone(a.defaults)
+        if i>0 then for k,x in a.presets[i].values do old[k]=x end end
+        if i==0 then old.pi_head,old.sm_head,old.ri_head,old.ot_head=1.4,1.4,1.8,1.5
+        elseif i==3 then
+            for k,x in BRUTAL do old[k]=x end
+            old.pi_head,old.sm_head,old.ot_head,old.sg_body=1.2,1.2,1.2,1.4
+        end
+        return old
+    end
+    for i=0,3 do
+        v=now(i)
+        local n=a.compat.renew(v,5,true,a.defaults)
+        good=n==(if i==0 then 4 elseif i==3 then 21 else 0)
+        for _,k in KEYS do good=good and a.same(v[k],wants(i,k)) end
+        check("7.6.3's settings on "..(if i==0 then "Standard" else a.presets[i].name).." get today's numbers ("..n..")",good)
+        check("And only once",a.compat.renew(v,6,true,a.defaults)==0 and a.compat.renew(now(i),6,true,a.defaults)==0)
+    end
+    v=now(3)
+    v.pi_body,v.sg_body,v.ri_down,v.pi_head=0.5,2.2,0.3,0.4
+    a.compat.renew(v,5,true,a.defaults)
+    check("Brutal with guns of one's own keeps those",a.same(v.pi_body,0.5) and a.same(v.sg_body,2.2) and a.same(v.ri_down,0.3)
+        and a.same(v.pi_head,0.4) and a.same(v.pi_down,1.6) and a.same(v.sm_head,1.1))
+    v=now(0)
+    v.head_instant=0.3
+    a.compat.renew(v,5,true,a.defaults)
+    check("So does a Standard with its own Instant death",a.same(v.pi_head,1.4) and a.same(v.ri_head,1.8))
+    v=now(1)
+    v.pi_head=1.2
+    check("Numbers that were another preset's stay",a.compat.renew(v,5,true,a.defaults)==0 and a.same(v.pi_head,1.2))
+
+    -- what the guns do: on Brutal more than on Standard, whatever the gun
+    local more=true
+    for _,g in {"pi","sm","ri","sg","sn","ot"} do
+        for _,k in {"_body","_down","_bleed"} do more=more and wants(3,g..k)>a.defaults[g..k]+0.01 end
+        more=more and wants(3,g.."_head")<=a.defaults[g.."_head"]+1e-6
+    end
+    check("Brutal's guns do more than Standard's, and leave no fewer alive after a shot to the head",more)
 end
 
 -- Main > Test
@@ -499,6 +544,52 @@ do
     local n
     for i,name in a.lab.TESTS do if name=="Up and down" then n=i end end
     check("There's a test for it, at the end of the list",n==#a.lab.TESTS)
+end
+
+-- A burst: shots that land while they go down count as well ------------------------------------------------
+do
+    local rose,shots,most,n=0,0,0,60
+    for i=1,n do
+        local a,p,t=start({hs_ups_min=5,hs_ups_max=5,downed_finish=0.15})
+        for _=1,i*7 do a.W.body_ends({gs=0},0.5) end
+        p.hit(190) -- next to nothing left
+        local k=0
+        for _=1,5 do
+            p.run(0.08)
+            if a.S.tracked[h]==t then k+=1 p.hit(28,CHEST) end
+        end
+        shots+=k most=math.max(most,k)
+        if p.till("rise",8) then rose+=1 end
+    end
+    check(string.format("Five more shots on the way down: hardly anyone gets up from that (%d of %d, %.1f shots)",rose,n,shots/n),
+        rose<=n*0.12 and shots/n<3.5)
+    local live=0
+    for i=1,n do
+        local a,p,t=start({hs_ups_min=5,hs_ups_max=5,downed_finish=0.15})
+        for _=1,i*7 do a.W.body_ends({gs=0},0.5) end
+        p.hit(60)
+        p.run(0.12)
+        p.hit(28,CHEST)
+        if p.till("rise",8) then live+=1 end
+    end
+    check("One more, with health left: most still do ("..live.." of "..n..")",live>=n*0.75 and live<n)
+end
+do
+    -- as the log has it: nothing left, and the game doesn't let them fall
+    local a,p,t=start({hs_ups_min=5,hs_ups_max=5,downed_finish=0})
+    p.stiff=true
+    p.hit(190)
+    p.run(0.5)
+    check("They should lie there, and they stand",p.phase()=="lie" and not p.limp() and (t.down_miss or 0)>=3)
+    p.hit(12,CHEST)
+    check("One more shot ends that",a.S.tracked[h]~=t and p.hp<=0)
+end
+do
+    local a,p,t=start({hs_ups_min=5,hs_ups_max=5,downed_finish=0})
+    p.hit(60)
+    p.till("walk",12)
+    p.hit(300,CHEST)
+    check("A shot that leaves nothing of them kills on the walk, too",a.S.tracked[h]~=t and p.hp<=0)
 end
 
 print(passed.."\thead wound checks passed")

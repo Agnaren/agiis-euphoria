@@ -8,6 +8,19 @@ People react to bullets, punches and cars like people: they stagger, grab their 
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. In a
 fist fight they hit back, get up again and end up out cold or concussed.
 
+## New in 7.6.4
+
+- **People finish getting up:** in a fist fight they often passed out or were knocked over in the middle
+  of it. Now only a bullet or their death stops them, and they go down about half as often.
+- **Knives and holds work:** nobody gets thrown off their feet in the middle of a stab, and grabs, holds
+  and takedowns play out to the end. The game's own knife takedowns kill.
+- **Nobody is unkillable:** the game rounds people's health, and Agii then stopped watching them. Quick
+  shots at someone who was just going down count now too.
+- **A few more people live through a headshot:** with a pistol, the first one kills about 3 in 5 on
+  Standard and on Brutal, and the second always.
+- **Brutal is strong again:** every gun does more damage than on Standard. People go down sooner and
+  still hold on longer before they die.
+
 ## New in 7.6.3
 
 - **People react to your shots again:** it could take minutes until Agii noticed anyone. Now it watches
@@ -16,8 +29,6 @@ fist fight they hit back, get up again and end up out cold or concussed.
   Brutal. Take someone down, and they stay there for a few seconds, so you can keep hitting.
 - **Hurt people look hurt:** nobody strolls off after a beating or a bullet. They limp, stumble and
   hold what hurts, or they come back at you.
-- **Headshots kill more often:** with a pistol, the first one kills about 4 in 5 people on Standard
-  and 2 in 3 on Brutal, and the second always. A shotgun kills with the first.
 - **Up again, and down again:** someone dying of a headshot gets up with a hand on the head, screaming
   and dripping blood, staggers a few steps and passes out. After a few times they stay down, have a
   last seizure and die. The **Shots** tab sets how often.
@@ -75,6 +86,8 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
   wander off crying for help, or freeze with a hand on the wound.
 - **Fist fights:** fighter types, stamina, jelly legs, sucker punches, grabbing a car or a wall,
   giving up, round two, a beaten face that drips.
+- **Knives and holds:** a stab bleeds and they scream at once, and the rest shows when your arm is
+  back. The game's own holds and takedowns play out to the end.
 - **Knockouts:** the arms rise slowly and lock stiff, then a seizure, then still. Many wake up later
   and walk around hurt. The game's own knockouts, with the yellow hit marker, play out the same way.
 - **Head reflex:** a head hit makes the hands snap to the head, even on the dying and the just-killed.
@@ -102,7 +115,7 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.6.3.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.6.4.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
@@ -273,7 +286,7 @@ Combat tests exercise the damage sliders, mounted poses, interruptions,
 whole fights, knockouts, holds, headshots in every state, rubber bullets, blood trails
 and fresh bodies on a simulated person. Three more suites check how people are found in a crowd,
 far off and from a car, follow a head wound from the shot to the end, and play
-out takedowns, punches on the ground, shotgun blasts and walking off hurt.
+out takedowns, punches on the ground, getting up, knives, holds, shotgun blasts and walking off hurt.
 File tests write, share, rename, damage and delete settings files.
 Notification tests use the installed VISE kit's recorder to check color,
 placement, menu density and controller hints. They also simulate loading
@@ -345,6 +358,7 @@ builds the game's font for its menus. That happens once.
 
 - **Agnar**: the idea, the design, and hours of testing in game.
 - **Ddsuave**, **joykrissa** and **ViceLord** reported the problems fixed in 7.5.6.
+- **GigaChud** reported the knives, the grabs and the people nobody could kill, fixed in 7.6.4.
 - **Boben** and **YEX** reported problems fixed in 7.6.0.
 - **KaptenJ4F** reported the missed shots and the raised arm.
 - **Dual_Elites** reported the Xbox B button issue.

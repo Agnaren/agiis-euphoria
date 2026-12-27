@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Combat tracking never owns the visual observers.
-local Compat = {version = "7.6.3"}
+local Compat = {version = "7.6.4"}
 local EVENT = "agiis_euphoria.compat.v1"
 local DETECTOR = "agiis_euphoria.detector.v1"
 
@@ -500,6 +500,7 @@ local RENEWED = {
 	{ ko_body = { 0.15 }, face_from = { 6 }, drip_hits = { 10 }, hit_flinch_chance = { 0.9 } },
 	-- 5: v7.6.3: fewer fights end early
 	{ sucker_chance = { 0.1 }, daze_at = { 0.7 }, daze_fight = { 0.4 } },
+	{}, -- 6: v7.6.4: shots to the head, and what the guns do on Brutal (below)
 }
 -- how many punches to the head a knockout takes, by the preset the settings come from (slump_s tells which):
 -- v7.5.7's, v7.6.2's (too short), and today's in between. Up to v7.5.6 it was 22 to 34 with every preset.
@@ -510,7 +511,7 @@ local FISTS = {
 
 -- Shots to the head, by preset (slump_s again; Standard has the defaults). Since v7.6.2 far fewer live through the
 -- first one, and most of those who do keep getting up until they die of it. The presets take these numbers from here.
--- (v7.6.3: Standard kills more often, and a shotgun always does.)
+-- (v7.6.3: Standard kills more often, and a shotgun always does. v7.6.4: a little less often again.)
 Compat.HEADS = {
 	[20] = { head_fatal_chance = 0.8, head_max = 2, hs_again = 0.6, hs_ups_min = 1, hs_ups_max = 2, hs_out_min_s = 5,
 		hs_out_max_s = 10, pi_head = 1.4, sm_head = 1.4, ri_head = 1.8, sg_head = 2.5, ot_head = 1.5 },
@@ -518,7 +519,7 @@ Compat.HEADS = {
 	[45] = { head_fatal_chance = 0.5, head_max = 3, hs_again = 1.0, hs_ups_min = 2, hs_ups_max = 4, hs_out_min_s = 3,
 		hs_out_max_s = 6, pi_head = 0.6, sm_head = 0.7, ri_head = 1.0, sg_head = 2.0, ot_head = 0.8 },
 	[75] = { head_fatal_chance = 1.0, head_max = 2, hs_again = 1.0, hs_ups_min = 2, hs_ups_max = 5, hs_out_min_s = 5,
-		hs_out_max_s = 10, pi_head = 1.2, sm_head = 1.2, ri_head = 1.5, sg_head = 2.4, ot_head = 1.2 },
+		hs_out_max_s = 10, pi_head = 1.1, sm_head = 1.1, ri_head = 1.5, sg_head = 2.4, ot_head = 1.1 },
 }
 -- what they were before v7.6.2: Instant death, Dies later, Headshots to kill, and each gun's Headshot (Brutal had its own)
 local HEADS_WAS = {
@@ -531,12 +532,28 @@ local GUNS_WAS = { pi_head = { 0.8, 0.5 }, sm_head = { 0.9, 0.6 }, ri_head = { 1
 	ot_head = { 1.0, 0.7 } }
 -- and in v7.6.2, where v7.6.3 changed them
 local HEADS_762 = {
-	[20] = { sg_head = 2.0 }, [45] = { sg_head = 1.3 }, [75] = { sg_head = 1.8 },
+	[20] = { sg_head = 2.0 }, [45] = { sg_head = 1.3 }, [75] = { sg_head = 1.8, pi_head = 1.2, sm_head = 1.2, ot_head = 1.2 },
 	[40] = { head_max = 3, pi_head = 0.8, sm_head = 0.9, ri_head = 1.2, sg_head = 1.5, ot_head = 1.0 },
+}
+-- in v7.6.3, where v7.6.4 changed them
+local HEADS_763 = {
+	[40] = { pi_head = 1.4, sm_head = 1.4, ri_head = 1.8, ot_head = 1.5 }, [75] = { pi_head = 1.2, sm_head = 1.2, ot_head = 1.2 },
 }
 -- the shotgun's Body damage before v7.6.3, and now
 local SHOTGUN_WAS = { [20] = 2.2, [40] = 1.3, [45] = 1.4, [75] = 1.1 }
-Compat.SHOTGUN = { [20] = 2.6, [40] = 1.6, [45] = 1.7, [75] = 1.4 }
+Compat.SHOTGUN = { [20] = 2.6, [40] = 1.6, [45] = 1.7, [75] = 1.8 }
+-- What the guns do on Brutal: more of everything than on Standard. From v7.5.6 to v7.6.3 it was less (BRUTAL_WAS), so
+-- that people lived longer, and Brutal felt weaker than Standard.
+Compat.BRUTAL = {
+	pi_body = 1.2, pi_down = 1.6, pi_bleed = 1.2, sm_body = 1.1, sm_down = 1.4, sm_bleed = 1.2, ri_body = 1.5, ri_down = 1.8,
+	ri_bleed = 1.5, sg_down = 2.6, sg_bleed = 1.7, sn_body = 2.4, sn_down = 2.2, sn_bleed = 1.8, ot_body = 1.4, ot_down = 1.7,
+	ot_bleed = 1.4,
+}
+local BRUTAL_WAS = {
+	pi_body = 0.7, pi_down = 0.9, pi_bleed = 1.0, sm_body = 0.7, sm_down = 0.8, sm_bleed = 1.0, ri_body = 1.0, ri_down = 1.2,
+	ri_bleed = 1.3, sg_down = 2.2, sg_bleed = 1.5, sn_body = 1.7, sn_down = 1.8, sn_bleed = 1.6, ot_body = 0.9, ot_down = 1.1,
+	ot_bleed = 1.1,
+}
 
 local function same(a, b): boolean
 	return if type(a) == "number" and type(b) == "number" then math.abs(a - b) < 1e-6 else a == b
@@ -565,6 +582,7 @@ function Compat.renew(values: { [string]: any }, rev: number?, in_use: boolean, 
 		end
 	end
 	local f = FISTS[values.slump_s]
+	local brutal = same(values.head_instant, 0.05) -- Brutal's up to v7.6.0
 	local function fists(from: number)
 		for _, g in { f or FISTS[40], if f == nil then FISTS[75] else nil } do
 			if pair("ko_fist_min", "ko_fist_max", { g[from], g[from + 1] }, { g[5], g[6] }) then
@@ -575,7 +593,7 @@ function Compat.renew(values: { [string]: any }, rev: number?, in_use: boolean, 
 	if seen < 4 then
 		-- the shots to the head: only numbers still on that preset's old ones. With an Instant death of their own,
 		-- the guns stay as they are, too.
-		local kind = if same(values.head_instant, 0.05) then 75 elseif HEADS_WAS[values.slump_s] then values.slump_s else 40
+		local kind = if brutal then 75 elseif HEADS_WAS[values.slump_s] then values.slump_s else 40
 		local was, now = HEADS_WAS[kind], Compat.HEADS[kind]
 		local own = values.head_instant ~= nil and not same(values.head_instant, was.head_instant)
 		if seen < 2 then
@@ -607,6 +625,22 @@ function Compat.renew(values: { [string]: any }, rev: number?, in_use: boolean, 
 				local to = Compat.HEADS[kind][k]
 				move(k, { old }, if to ~= nil then to else defaults[k])
 			end
+		end
+	elseif seen == 5 then
+		local kind = if Compat.HEADS[values.slump_s] then values.slump_s else 40
+		if HEADS_763[kind] and same(values.head_instant, defaults.head_instant) then
+			for k, old in HEADS_763[kind] do
+				local to = Compat.HEADS[kind][k]
+				move(k, { old }, if to ~= nil then to else defaults[k])
+			end
+		end
+		if kind == 75 then
+			move("sg_body", { 1.4 }, Compat.SHOTGUN[75])
+		end
+	end
+	if seen < 6 and (same(values.slump_s, 75) or (seen < 4 and brutal)) then
+		for k, to in Compat.BRUTAL do
+			move(k, { BRUTAL_WAS[k], defaults[k] }, to) -- (up to v7.5.4 Brutal had Standard's guns)
 		end
 	end
 	if seen < 5 then
@@ -738,7 +772,7 @@ local function fading(ctx)
 				t.need_task = true
 				t.balance_at = -1
 				t.ground_since = -1
-				t.end_t = S.now + math.clamp(rand_range(cfg.head_min_s, cfg.head_max_s) * Fd.WALK, 2.5, 12)
+				t.end_t = S.now + math.clamp(rand_range(cfg.head_min_s, cfg.head_max_s) * Fd.WALK, 4, 12)
 				t.next_lurch = S.now + rand_range(2.2, 3.8)
 				t.drunk = true
 				N.drunk(h, true, 0.9)
@@ -763,20 +797,31 @@ local function fading(ctx)
 				W.stagger_away(t)
 			end
 			W.hands(t)
-		elseif T.on_ground(t) then
+		elseif T.on_ground(t) and not N.getting_up(h) then
 			if t.ground_since < 0 then
 				t.ground_since = S.now
 			elseif S.now - t.ground_since > 0.9 then
 				down(t) -- a stumble too much
 				return
 			end
+		else
+			t.ground_since = -1
 		end
-		if S.now >= t.end_t then
+		if S.now >= t.end_t and (steady or S.now >= t.end_t + 5) then
 			down(t)
 		elseif steady and cfg.head_stumble and S.now >= t.next_lurch then
 			t.next_lurch = S.now + rand_range(2.2, 3.8)
 			W.lurch(t, cfg.stagger_lurch_force * 0.6, cfg.lurch_pulse_ms * 0.6)
 		end
+	end
+
+	-- A shot to the body that ends it: likelier with every one, and much likelier once their own health is gone. At
+	-- once, if the game doesn't let them fall: nobody stands there taking shots.
+	function W.fade_ends(t: { [string]: any }, hit: { [string]: any }): boolean
+		local lying, real = t.phase == "lie", T.real(t)
+		local p = cfg.downed_finish * (if hit.cls == "blade" then 3 elseif lying or hit.down then 1 else 0.6)
+		return real <= -0.5 * T.real_max(t) or (lying and (t.down_miss or 0) >= 3)
+			or W.body_ends(t, if real <= 0 then math.max(p, 0.3) else p)
 	end
 
 	function U.HIT.fade(t: { [string]: any }, hit: { [string]: any }, _hp: number)
@@ -787,7 +832,7 @@ local function fading(ctx)
 			t.free_until = S.now + 4
 			W.collapse(t, 0, "head wound: run over")
 		elseif hit.takedown or (if head then hit.cls == "gun" and W.head_ends(t.hs, hit.wm, lying or hit.down)
-			else (lying or hit.down) and hit.cls ~= "fist" and W.body_ends(t, cfg.downed_finish)) then
+			else hit.cls ~= "fist" and W.fade_ends(t, hit)) then
 			W.collapse(t, if lying then 0 else 0.6, "head wound: finished off", nil, nil, lying)
 		elseif head and hit.cls ~= "fist" then
 			last(t) -- another one in the head: they stay down
@@ -1182,7 +1227,8 @@ local function brawl(ctx)
 		return t.state == "daze" and t.fatal == true
 	end
 
-	local function ground(t: { [string]: any }, hit: { [string]: any }, lethal: boolean)
+	-- rising: they're on their way up. It counts, but nothing stops them.
+	local function ground(t: { [string]: any }, hit: { [string]: any }, lethal: boolean, rising: boolean)
 		local bat = hit.cls == "blunt"
 		t.punches += 1
 		t.last_punch = S.now
@@ -1210,6 +1256,11 @@ local function brawl(ctx)
 			t.pin.hits += 1
 			t.pin.till = math.max(t.pin.till, S.now + 2.4)
 		end
+		if rising then
+			N.voice(t, "hit", 0.5)
+			S.last_event = "hit while getting up (" .. hit.zone .. ")"
+			return
+		end
 		F.ground_hit(t)
 		S.last_event = "hit on the ground (" .. hit.zone .. ")"
 	end
@@ -1219,9 +1270,10 @@ local function brawl(ctx)
 		U.HIT[st] = function(t: { [string]: any }, hit: { [string]: any }, hp: number)
 			local fist = hit.cls == "fist" and cfg.fight_on
 			if fist or hit.cls == "blunt" then
-				if hit.down then
+				local up = N.getting_up(t.handle)
+				if hit.down or up then
 					B.on_hit(t, hit)
-					ground(t, hit, hp - t.buffer <= 0)
+					ground(t, hit, hp - t.buffer <= 0, up and not F.lying(t.handle))
 					return
 				elseif fist and hit.zone == "leg" and hit.raw <= 60 and not hit.takedown and not hit.soft and hp > t.buffer then
 					tackled(t)
@@ -1287,14 +1339,17 @@ local function brawl(ctx)
 			let_go(t, why)
 			return
 		end
-		if now >= p.next then
+		if N.getting_up(t.handle) then
+			if not F.lying(t.handle) then
+				let_go(t, "on their way up") -- it shows by now: let them
+			elseif p.again < 2 and now >= p.up then
+				p.again += 1
+				p.up = now + 1
+				N.ragdoll(t.handle, K.RELAX, 900, 1300)
+			end
+		elseif now >= p.next then
 			p.next = now + 0.25
 			call("PED::_BLOCK_PED_GETUP_FOR_TIME", "h,i32->", t.handle, 800)
-		end
-		if p.again < 2 and now >= p.up and N.getting_up(t.handle) then
-			p.again += 1
-			p.up = now + 1
-			N.ragdoll(t.handle, K.RELAX, 900, 1300)
 		end
 	end
 
@@ -1491,7 +1546,7 @@ local function brawl(ctx)
 		end
 		if t.tackle_t and now - t.tackle_t > 1.5 and t.pin == nil then
 			t.tackle_t = nil
-			if T.upright(t) and st == "watch" then
+			if T.upright(t) and st == "watch" and not F.clinched(t) then
 				F.respond(t)
 			end
 		end
@@ -1517,6 +1572,427 @@ local function brawl(ctx)
 	local due = T.due
 	function T.due(h: string, t: { [string]: any }, slot: number): boolean
 		return due(h, t, slot) or t.pin ~= nil or t.tackle_t ~= nil or S.now - t.last_punch < 3.5
+	end
+end
+
+-------------------------------------------------------------------------------------------------
+-- Getting up (v7.6.4). In a fight people passed out, wobbled or were knocked over again while they were still getting
+-- up, or the moment they stood: the game's animation broke off in the middle. Now they finish getting up first,
+-- whatever happens to them, and find their feet before anything on a timer takes them down again.
+-------------------------------------------------------------------------------------------------
+local function feet(ctx)
+	local cfg, S, N, T = ctx.cfg, ctx.S, ctx.N, ctx.T
+	local W, F, U = ctx.W, ctx.F, ctx.U
+	local call, log, chance, rand_range = ctx.call, ctx.log, ctx.chance, ctx.rand_range
+	local FIGHT = { watch = true, rocked = true, daze = true }
+
+	-- Is an animation of the game going on with the two of you: a hold, theirs or yours, or a takedown from behind?
+	function F.paired(t: { [string]: any }): boolean
+		if t.pair_t == S.now then
+			return t.pair
+		end
+		t.pair_t, t.pair = S.now, false
+		local p, h = S.player, t.handle
+		if p == nil or S.in_vehicle or not (F.grabbing() or S.weapon_cls == "blade" or S.now - S.melee_t < 3) or N.dist(h) > 2.6 then
+			return false
+		end
+		t.pair = (N.flag("PED::GET_PED_IS_BEING_GRAPPLED", h) and N.flag("PED::GET_PED_IS_GRAPPLING", p))
+			or (N.flag("PED::GET_PED_IS_GRAPPLING", h) and N.flag("PED::GET_PED_IS_BEING_GRAPPLED", p))
+			or N.flag("PED::IS_PED_BEING_STEALTH_KILLED", h)
+		return t.pair
+	end
+
+	-- getting up, and not lying flat any more: from here on it shows
+	local function rising(h: string): boolean
+		return N.getting_up(h) and not (F.lying(h))
+	end
+
+	-- t.feet: since when they've been standing; 0 while they're down or getting up; nil when they never were
+	local function look(t: { [string]: any })
+		local now = S.now
+		if now < (t.feet_next or 0) then
+			return
+		end
+		t.feet_next = now + 0.1
+		if T.upright(t) and not T.on_ground(t) then
+			if t.feet == 0 then
+				t.feet = now
+				t.next_lurch = math.max(t.next_lurch or 0, now + rand_range(2.0, 3.5))
+				t.sore_lurch = math.max(t.sore_lurch or 0, now + rand_range(3.0, 6.0))
+				t.next_fall = math.max(t.next_fall or 0, now + rand_range(6.0, 11.0))
+			end
+		elseif t.feet ~= 0 and (N.getting_up(t.handle) or T.on_ground(t)) then
+			t.feet = 0 -- (a wobble isn't a fall)
+		end
+	end
+
+	-- on their feet for that many seconds, without a fall in between?
+	function F.settled(t: { [string]: any }, s: number): boolean
+		return t.feet == nil or (t.feet > 0 and S.now - t.feet >= s)
+	end
+
+	-- in the middle of a punch, a stab or a grab of their own?
+	function N.striking(h: string): boolean
+		local ok, r = call("PED::IS_PED_PERFORMING_MELEE_ACTION", "h,i32,u32->b", h, 0, 0)
+		return ok and r == true
+	end
+
+	-- Stumbles on a timer: not in their first seconds back on their feet, and not in the middle of their own punch.
+	local footing = W.footing
+	function W.footing(t: { [string]: any }): (boolean, boolean)
+		look(t)
+		local up, steady = footing(t)
+		if steady then
+			local late = S.now - math.min(t.next_lurch or math.huge, t.next_fall or math.huge)
+			if not F.settled(t, 1.2) or (late >= 0 and late < 1.5 and S.now - t.last_punch < 20 and N.striking(t.handle)) then
+				steady = false
+			end
+		end
+		return up, steady
+	end
+
+	-- What runs out and ends with a fall waits until they've stood for a moment (8 s at most).
+	for st, s in { rocked = 1.2, daze = 3.0, buckle = 1.0, stun = 1.0, head = 1.5, dying = 0 } do
+		local tick, key = U.TICK[st], if st == "dying" then "dying_end" else "end_t"
+		U.TICK[st] = function(t: { [string]: any })
+			look(t)
+			local now = S.now
+			local up = t.feet == 0 and N.getting_up(t.handle)
+			if up then
+				t.ground_since = -1
+			end
+			if st == "daze" and not t.fatal and now - t.last_punch < 6 then
+				-- in the middle of the fight: nobody passes out by themselves
+				t.end_t = math.max(t.end_t, t.last_punch + 6)
+				t.next_fall = math.max(t.next_fall, t.last_punch + 5)
+			end
+			if not up and (st == "dying" or F.settled(t, s)) then
+				t.wait_t = nil
+			elseif now >= t[key] - 0.1 then
+				t.wait_t = t.wait_t or now
+				if now - t.wait_t < 8 then
+					t[key] = now + 0.2
+				end
+			end
+			tick(t)
+		end
+	end
+
+	-- Knocked out on the way up: they come to their feet, sway, and then they go down. One more punch does it at once.
+	-- Knocked out in your arms: when the blow is over; and when the game choked them out, once it has laid them down.
+	local start_ko, ko_fx = W.start_ko, F.ko_fx
+	local put_off = -1
+	function W.start_ko(t: { [string]: any }, cause: string, why: string, dies: boolean?)
+		if (cause == "fist" or cause == "bat") and not t.mount and not t.mount_ko
+			and (F.paired(t) or (FIGHT[t.state] and not t.game_ko and rising(t.handle))) then
+			t.due = t.due or { t0 = S.now }
+			t.due.cause, t.due.why, t.due.dies = cause, why, dies or t.due.dies
+			t.due.pair = t.due.pair or F.paired(t)
+			put_off = S.now
+			return
+		end
+		t.due, t.feet = nil, 0
+		start_ko(t, cause, why, dies)
+	end
+
+	function F.ko_fx()
+		if put_off ~= S.now then
+			ko_fx()
+		end
+	end
+
+	local function late(t: { [string]: any })
+		local d, now = t.due, S.now
+		if (not FIGHT[t.state] and not d.pair) or t.mount or t.state == "ko" then
+			t.due = nil
+			return
+		end
+		if F.paired(t) then
+			d.pair = true
+			if now < d.t0 + (if t.game_ko then 5 else 0.6) then
+				return
+			end
+		elseif not d.pair then
+			if d.at == nil and T.upright(t) then
+				d.at = now + rand_range(0.4, 0.9)
+			end
+			if now < (d.at or d.t0 + 4) then
+				return
+			end
+		end
+		t.due, t.feet, t.let_go = nil, 0, true
+		t.hard_fall = cfg.hard_fall and not d.pair and chance(0.4)
+		start_ko(t, d.cause, d.why, d.dies)
+		ko_fx()
+	end
+
+	-- The last word: in a fight nothing but a bullet or a death makes someone fall who's on the way up. And what the
+	-- game does with the two of you, a hold, a takedown, a stab, it finishes too.
+	local ragdoll, told = N.ragdoll, 0
+	function N.ragdoll(h: string, kind: number, min_ms: number, max_ms: number, preset: number?): boolean
+		local t = S.tracked[h]
+		if t ~= nil and (not t.let_go or t.game_ko) and not t.mount_ko and S.now - S.shot_t > 0.3
+			and (t.stab ~= nil or F.paired(t)) and not N.is_ragdoll(h) then
+			return false
+		elseif t ~= nil and rising(h) then
+			if FIGHT[t.state] and not t.let_go and S.now - S.shot_t > 0.7 then
+				return false
+			elseif cfg.log_hits and told < 20 then
+				told += 1
+				log(string.format("went limp while getting up (%s)", if t.kind ~= "" then t.state .. ", " .. t.kind else t.state))
+			end
+		end
+		return ragdoll(h, kind, min_ms, max_ms, preset)
+	end
+
+	local ped = U.ped
+	function U.ped(t: { [string]: any })
+		if FIGHT[t.state] and (S.now - t.last_punch < 15 or t.feet == 0) then
+			look(t)
+		end
+		ped(t)
+		if t.due ~= nil and S.tracked[t.handle] == t then
+			late(t)
+		end
+	end
+
+	local due = T.due
+	function T.due(h: string, t: { [string]: any }, slot: number): boolean
+		return due(h, t, slot) or t.due ~= nil
+	end
+end
+
+-------------------------------------------------------------------------------------------------
+-- Knives and holds (v7.6.4). A stab, a grab or a takedown is one animation for the two of you. The mod threw people
+-- off their feet with every stab, and had them drop dead or lie down in the middle of a hold: it pulled you apart.
+-- Now the blood and the scream come at once, and what the stab does to them when your arm is back.
+-------------------------------------------------------------------------------------------------
+local function knives(ctx)
+	local cfg, S, N, T, B = ctx.cfg, ctx.S, ctx.N, ctx.T, ctx.B
+	local W, F, H, U = ctx.W, ctx.F, ctx.H, ctx.U
+	local log = ctx.log
+	local DOWN = { ko = true, downed = true, car = true }
+	local told = 0
+
+	local function lies(t: { [string]: any }): boolean
+		return (DOWN[t.state] == true or (t.state == "fade" and t.phase == "lie")) and not (F.paired(t) and not N.is_ragdoll(t.handle))
+	end
+
+	-- Whoever dies in a hold dies when it's over, or a moment later. A bullet doesn't wait, nor does a car.
+	local collapse = W.collapse
+	function W.collapse(t: { [string]: any }, push: number, why: string, tx: number?, ty: number?, quiet: boolean?)
+		if not t.end_now then
+			if t.last ~= nil then
+				return
+			elseif F.paired(t) and S.now - S.shot_t > 0.3 and S.now >= t.free_until and not N.is_ragdoll(t.handle) then
+				t.last = { t0 = S.now, push = push, why = why, x = tx, y = ty, quiet = quiet }
+				return
+			end
+		end
+		collapse(t, push, why, tx, ty, quiet)
+	end
+
+	local function finish(t: { [string]: any })
+		local e = t.last
+		if not F.paired(t) or S.now - e.t0 > (if S.weapon_cls == "blade" then 4 else 1.2) then
+			t.end_now = true
+			W.collapse(t, e.push, e.why, e.x, e.y, e.quiet)
+		end
+	end
+
+	-- the worst of several stabs decides
+	local function weight(hit: { [string]: any }): number
+		return if hit.takedown then 5 elseif hit.heart or hit.artery then 4 elseif hit.zone == "head" or hit.zone == "neck" then 3
+			elseif hit.zone == "arm" or hit.zone == "leg" then 1 else 2
+	end
+
+	local function keep(t: { [string]: any }, hit: { [string]: any })
+		B.on_hit(t, hit)
+		N.voice(t, "scream", 0.4)
+		local s = t.stab
+		if s == nil then
+			s = { t0 = S.now, n = 0, hit = hit }
+			t.stab = s
+		elseif weight(hit) >= weight(s.hit) then
+			s.hit = hit
+		end
+		s.n += 1
+		s.t1 = S.now
+		S.last_event = "stabbed (" .. hit.zone .. ")"
+	end
+
+	local on_hit = B.on_hit
+	function B.on_hit(t: { [string]: any }, hit: { [string]: any })
+		if hit.bled then
+			return -- it bleeds already
+		end
+		hit.bled = hit.cls == "blade"
+		on_hit(t, hit)
+	end
+
+	-- A takedown of yours can come without your name on it: the game cuts their health, and the last blow is long over.
+	local read = H.read
+	function H.read(t: { [string]: any }, raw: number): { [string]: any }
+		local hit = read(t, raw)
+		if hit.crit and hit.cls == "other" and not hit.by_player and S.weapon_cls ~= "gun" and not S.in_vehicle
+			and S.now - S.shot_t > 3 and N.dist(t.handle) < 3 and (S.weapon_cls == "blade" or S.now - S.melee_t < 4 or F.paired(t)) then
+			hit.cls, hit.by_player, hit.melee, hit.takedown = S.weapon_cls, true, true, true
+			hit.raw = math.floor(T.real_max(t) * 0.2)
+			hit.dmg = hit.raw
+			hit.how ..= ", your takedown"
+		end
+		return hit
+	end
+
+	for st, was in U.HIT do
+		U.HIT[st] = function(t: { [string]: any }, hit: { [string]: any }, hp: number)
+			if hit.cls ~= "blade" then
+				t.stab = nil -- whatever hit them now decides
+				was(t, hit, hp)
+			elseif hit.late or lies(t) or not hit.by_player then
+				t.stab_now = true
+				was(t, hit, hp)
+				t.stab_now = nil
+			else
+				keep(t, hit)
+			end
+		end
+	end
+	U.watch_hit = U.HIT.watch
+
+	-- in a hold: it hurts, and you stay together; a deadly one shows when the hold is over
+	local hold_hit = F.hold_hit
+	function F.hold_hit(t: { [string]: any }, hit: { [string]: any }, hp: number)
+		if hit.cls ~= "blade" then
+			t.end_now = hit.cls == "gun" or hit.cls == "other" -- a bullet doesn't wait, whoever fired it
+			hold_hit(t, hit, hp)
+			t.end_now = false
+		elseif hit.takedown or hp - t.buffer <= 0 or hit.zone == "head" or hit.zone == "neck" then
+			keep(t, hit)
+			t.stab.dead = t.stab.dead or S.now
+		else
+			B.on_hit(t, hit)
+			N.voice(t, "scream", 0.6)
+			W.worsen(t, hit)
+			S.last_event = "stabbed in a hold (" .. hit.zone .. ")"
+		end
+	end
+
+	-- the arm is back, or the hold over: now it shows
+	local function strike(t: { [string]: any })
+		local s, now = t.stab, S.now
+		local hp = N.health(t.handle)
+		if hp == nil then
+			return
+		end
+		local hit = s.hit
+		if hit.takedown or hp - t.buffer <= 0 then
+			s.dead = s.dead or now
+		end
+		local pair = F.paired(t)
+		s.pair = s.pair or pair
+		if pair then
+			if s.dead == nil or now - s.dead < 4 then
+				return
+			end
+		elseif hit.takedown and not s.pair then
+			-- the game didn't say that it's one: as long as you're at it
+			if now - s.t1 < 1.5 or (now - s.t1 < 4 and S.player ~= nil and N.striking(S.player)) then
+				return
+			end
+		elseif now - s.t1 < 0.55 and now - (s.dead or now) < 1.0 then
+			return -- (stabbed on and on: at the latest a second after the deadly one)
+		end
+		t.stab = nil
+		hit.late, hit.down = true, T.on_ground(t)
+		if cfg.log_hits and told < 30 then
+			told += 1
+			log(string.format("knife: %d stabs, %s after %.1f s%s%s", s.n, if s.dead then "deadly" else "wounded", now - s.t0,
+				if s.pair then ", in a hold" else "", if hit.takedown then ", a takedown" else ""))
+		end
+		if hit.takedown and (hit.bone == nil or hit.bone == 0) and F.game_out(t) then
+			F.game_ko(t) -- choked out, not stabbed
+		elseif hit.takedown or (s.dead and (pair or hit.down)) then
+			t.end_now = true
+			W.collapse(t, 0, "stabbed to death")
+		elseif s.dead and hp - t.buffer > 0 then
+			W.start_dying(t, hit.bone, "stagger", now + ctx.rand_range(2, 5)) -- the throat
+		else
+			local f = U.HIT[t.state]
+			if f ~= nil then
+				f(t, hit, hp)
+			end
+		end
+	end
+
+	-- no jolt off their feet after a stab: the game's own flinch has played by then
+	local flinch = W.flinch
+	function W.flinch(t: { [string]: any }, damage: number, sure: boolean?)
+		if not t.stab_now then
+			flinch(t, damage, sure)
+			return
+		end
+		N.voice(t, "hit")
+		if cfg.wounded_walk and T.real(t) < T.real_max(t) * 0.5 then
+			N.injured_walk(t.handle, true, 0.6)
+		end
+		S.last_event = "stabbed"
+	end
+
+	-- until then everything else waits
+	for st, tick in U.TICK do
+		if not DOWN[st] then
+			U.TICK[st] = function(t: { [string]: any })
+				if t.last == nil and (t.stab == nil or lies(t)) then
+					tick(t)
+				end
+			end
+		end
+	end
+	local worn = U.worn
+	function U.worn(t: { [string]: any }): boolean
+		return t.stab == nil and worn(t)
+	end
+
+	-- someone who's to lie down while the game holds them: it lays them down itself, or lets go of them
+	local keep_down = W.keep_down
+	function W.keep_down(t: { [string]: any }): boolean
+		if not t.mount_ko and F.paired(t) and not N.is_ragdoll(t.handle) then
+			t.end_t = math.max(t.end_t, S.now + 1)
+			t.down_check, t.down_miss = S.now + 0.1, 0
+			return true
+		end
+		return keep_down(t)
+	end
+
+	-- With a knife in your hand the game's own rules count for people near you: its takedowns kill.
+	local rules = F.rules
+	function F.rules(t: { [string]: any })
+		if S.weapon_cls == "blade" and not S.in_vehicle and N.dist(t.handle) < (if t.near then 9 else 6) then
+			t.rule_next, t.near = S.now + 0.3, true
+			T.flag_off(t, "crit")
+			T.flag_off(t, "knockout")
+			T.flag_off(t, "finisher")
+		else
+			rules(t)
+		end
+	end
+
+	local ped = U.ped
+	function U.ped(t: { [string]: any })
+		ped(t)
+		if S.tracked[t.handle] ~= t then
+			return
+		elseif t.last ~= nil then
+			finish(t)
+		elseif t.stab ~= nil then
+			strike(t)
+		end
+	end
+
+	local due = T.due
+	function T.due(h: string, t: { [string]: any }, slot: number): boolean
+		return due(h, t, slot) or t.stab ~= nil or t.last ~= nil
 	end
 end
 
@@ -1593,11 +2069,46 @@ local function shotgun(ctx)
 	end
 end
 
+-------------------------------------------------------------------------------------------------
+-- Now and then the game doesn't let someone die (a mission needs them, or they're in a scene). The mod took them for
+-- a body then: nobody looked at them any more, and they kept our hidden health, so nothing could kill them (v7.6.4).
+-- They get it once more, and whoever still lives after that is an ordinary person again.
+-------------------------------------------------------------------------------------------------
+local function undead(ctx)
+	local S, N, T, B = ctx.S, ctx.N, ctx.T, ctx.B
+	local tick = B.corpse_tick
+	function B.corpse_tick(c: { [string]: any })
+		local h, age = c.handle, S.now - c.died_t
+		if age < 0.5 or N.is_dead(h) then
+			c.lives = nil
+			return tick(c)
+		end
+		c.lives = c.lives or S.now
+		if c.killed and age < 4 and not c.again then
+			c.again = true
+			N.set_health(h, 0)
+		elseif S.now - c.lives > 1.5 then
+			local hp, mx = N.health(h), N.max_health(h)
+			if hp ~= nil and mx ~= nil and hp > 0 then
+				hp, mx = T.unhide(h, hp, mx)
+			end
+			if ctx.cfg.log_hits then
+				ctx.log(string.format("the game kept someone alive: health %s of %s, the mod looks after them again", tostring(hp),
+					tostring(mx)))
+			end
+			c.until_t = 0
+		end
+	end
+end
+
 function Compat.install(ctx)
 	finder(ctx)
 	fading(ctx)
 	brawl(ctx)
+	feet(ctx)
+	knives(ctx)
 	shotgun(ctx)
+	undead(ctx)
 	local C,S,cfg=ctx.C,ctx.S,ctx.cfg
 	local N,B,T,Scan=ctx.N,ctx.B,ctx.T,ctx.Scan
 	local call,valid,note,log=ctx.call,ctx.valid,ctx.note,ctx.log

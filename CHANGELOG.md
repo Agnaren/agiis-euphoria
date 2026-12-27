@@ -1,5 +1,56 @@
 # Changelog
 
+## 7.6.4
+
+#### Fist fights
+
+- People finish getting up. In a fight they passed out, wobbled or were knocked over while they were
+  still on their way up, and the game's animation broke off in the middle. Now only a bullet or their
+  death stops them.
+- Back on their feet, they find their balance before anything takes them down again. In a fight they
+  go down about half as often. A knockout takes as many punches as before.
+- Knock someone out while they're getting up, and they come to their feet, sway and drop. One more
+  punch does it at once.
+- A stumble doesn't cut off their own punches any more.
+
+#### Knives and holds
+
+- Agii threw people off their feet in the middle of a stab. Now the blood and the scream come at once,
+  and the rest when your arm is back: they flinch, buckle, go down or run.
+- Grabs, holds and takedowns play out to the end. Agii had people drop dead or lie down in the middle
+  of one, and that pulled you apart.
+- The game's own knife takedowns kill. Agii took some of them for an ordinary wound, so people got up
+  again.
+- A stab finishes someone on the ground three times as often as a shot to the body.
+
+#### People nobody could kill
+
+- The game rounds people's health. Agii took that for another mod's doing and let go of them, so they
+  didn't react to anything any more. Some could keep the hidden health Agii gives people, and then
+  hardly anything could kill them. Now it keeps watching them, and that health always comes off.
+- Sometimes the game doesn't let someone die. Agii took them for dead and never looked at them again.
+  Now it tries once more, and whoever still lives is an ordinary person again.
+- Shoot someone a few times while they go down, and every shot counts. In that first second they
+  didn't, so people got up again with five bullets in them.
+- Someone on the ground takes six shots to the body at most. It was twelve.
+- With **Hidden health** at 1,000, one of the game's critical hits could make Agii stop watching
+  someone.
+
+#### Headshots and Brutal
+
+- A few more people live through a headshot. With a pistol, the first one kills about 3 in 5 people on
+  Standard and on Brutal. It was 4 in 5 and 2 in 3. The second still always kills, on Cinematic the
+  third. A shotgun or a sniper rifle always kills with the first.
+- Brutal is strong again. Since 7.5.6 its guns did less damage than on Standard, so people lived longer,
+  but it felt weak. Now every gun does more than on Standard. People go down sooner and bleed more, and
+  they still hold on longer before they die. With a pistol, someone goes down after two or three shots
+  to the chest, it was three or four, and after about four to the belly instead of seven.
+
+#### Settings
+
+- Settings and saves that still have the old numbers take the new ones, once. Numbers you picked
+  yourself stay.
+
 ## 7.6.3
 
 #### Fist fights

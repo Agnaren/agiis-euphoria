@@ -1,7 +1,7 @@
 -- Exercise the packaged menu, damage calculation and tick handlers with simulated native results.
 local function boot()
 -- INSERT SCRIPT
-    return {cfg=cfg, S=S, M=M, F=F, T=T, H=H, C=C, K=K, Sv=Sv, U=U, Wp=Wp, W=W}
+    return {cfg=cfg, S=S, M=M, F=F, T=T, H=H, C=C, K=K, Sv=Sv, U=U, Wp=Wp, W=W, defaults=DEFAULTS, presets=PRESETS}
 end
 local passed = 0
 local function check(name, ok)
@@ -30,14 +30,18 @@ do
         return 200-a.H.scale({handle=opponent},hit,100)
     end
     check("A Standard pistol does 39 of 100 to the body",pistol("chest")==39)
-    for i,want in {64,41,32} do
+    for i,want in {64,41,55} do
         a.M.load_preset(i)
         check("Preset "..i.." changes the gun and not the general damage",pistol("chest")==want
             and a.cfg.gun_damage==0.46 and a.cfg.limb_damage==0.38 and shots()==9)
     end
-    check("Brutal keeps every gun under Standard",a.cfg.pi_body<0.85 and a.cfg.sm_body<0.8 and a.cfg.ri_body<1.1
-        and a.cfg.sg_body<1.6 and a.cfg.sn_body<2)
-    check("But not in the head",a.cfg.pi_head>=1.2 and a.cfg.sm_head>=1.2 and a.cfg.ri_head>=1.5 and a.cfg.sg_head>=2.4)
+    local real,brutal=a.presets[1].values,a.presets[3].values
+    local between=true
+    for _,g in {"pi","sm","ri","sg","sn","ot"} do
+        between=between and brutal[g.."_body"]>a.defaults[g.."_body"] and brutal[g.."_body"]<real[g.."_body"]
+    end
+    check("Brutal's guns hit harder than Standard's, and Realistic's hardest",between)
+    check("Its shots to the head as deadly as Standard's",a.cfg.pi_head>=1.1 and a.cfg.sm_head>=1.1 and a.cfg.ri_head>=1.5 and a.cfg.sg_head>=2.4)
     a.cfg.blood_amount=0.97
     local before=table.clone(a.cfg)
     local function click(label)
@@ -287,7 +291,16 @@ end
 do
     local a,p,t=start({flat=false,grounded=false,seat=1.2,weapon=0})
     hit(p,66755)
-    check("Upright takedowns still knock out immediately",not t.mount and t.state=="ko" and a.S.stats.kos==1)
+    check("An upright takedown is the game's own animation: it isn't cut off",not t.mount and t.state=="watch" and t.due
+        and a.S.stats.kos==0 and not p.holds)
+    p.paired=false
+    tick(2)
+    check("The moment it's over they are out cold",not t.mount and t.state=="ko" and a.S.stats.kos==1 and p.holds)
+    a,p,t=start({flat=false,grounded=false,seat=1.2,weapon=0})
+    hit(p,66755)
+    local t0=a.S.now
+    for _=1,60 do if t.state~="ko" then tick() end end
+    check("And it isn't waited for long",t.state=="ko" and a.S.now-t0>0.4 and a.S.now-t0<1 and a.S.stats.kos==1)
 end
 do
     local a,p,t=start()

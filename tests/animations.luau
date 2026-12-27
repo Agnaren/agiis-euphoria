@@ -142,8 +142,9 @@ do
     a.S.now+=0.5
     a.U.daze_tick(t)
     check("Overdue timed fall waits for balance",p.falls==0)
-    a.S.now+=0.1
-    a.U.daze_tick(t)
+    for _=1,53 do a.S.now+=0.1 a.U.daze_tick(t) end
+    check("It waits until they've been on their feet for a while",p.falls==0)
+    for _=1,60 do if p.falls==0 then a.S.now+=0.1 a.U.daze_tick(t) end end
     check("Timed fall can resume after recovery",p.falls==1)
 end
 
@@ -246,9 +247,8 @@ do
     p.rising=false
     a.U.dying_tick(t)
     check("No lurch or queued shove on the ground or during get-up",p.falls==0 and #a.S.pushes==0)
-    a.S.now+=0.6
     p.reject=true
-    a.U.dying_tick(t)
+    for _=1,60 do if p.falls==0 then a.S.now+=0.1 a.U.dying_tick(t) end end
     check("Rejected stumble leaves no delayed push",p.falls==1 and #a.S.pushes==0 and not t.need_task)
     t.phase,t.phase_end,t.end_t="up",10,20
     p.rising=true
@@ -260,14 +260,9 @@ for _,hz in {20,60,120} do
     local a,t,p=start()
     p.rising=true
     a.F.ground_hit(t)
-    a.seed(2) -- first draw is above 40%
+    a.seed(2)
     for _=1,hz do a.S.now+=1/hz a.F.floor_tick(t) end
-    check("One slip roll during a get-up at "..hz.." Hz",p.falls==0 and a.seed()==540738 and t.fx=="")
-    a.S.now=t.floor_until+1
-    a.F.ground_hit(t)
-    a.seed(1) -- first draw is below 40%
-    for _=1,hz do a.S.now+=1/hz a.F.floor_tick(t) end
-    check("A new knockdown gets its own roll at "..hz.." Hz",p.falls==1)
+    check("Nothing left to chance while someone gets up at "..hz.." Hz",p.falls==0 and a.seed()==2 and t.fx=="")
 end
 
 -- A face-up skeleton with both arms initially resting beside the body.
@@ -452,7 +447,7 @@ do
     check("Cover preview uses actual hand forces",next(p.forces)~=nil)
     a.S.now=t.fx_end
     a.F.watch(t,0.01)
-    check("Cover preview ends without a knockout or a slip",t.fx=="" and p.falls==1 and t.state=="watch")
+    check("Cover preview ends without a knockout or another fall",t.fx=="" and p.falls==1 and t.state=="watch")
 end
 do
     local a,t,p=start()

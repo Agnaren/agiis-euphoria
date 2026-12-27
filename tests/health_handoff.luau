@@ -2,7 +2,7 @@
 -- ped.hp and ped.mx in the scenarios simulate a second health controller.
 local function boot()
 -- INSERT SCRIPT
-    return {cfg=cfg, T=T, U=U, S=S, Scan=Scan, P=P, Lab=Lab, M=M}
+    return {cfg=cfg, T=T, U=U, S=S, Scan=Scan, P=P, Lab=Lab, M=M, B=B}
 end
 
 local passed = 0
@@ -13,12 +13,13 @@ local function check(label, ok)
 end
 
 local h, player = string.rep("a", 16), string.rep("p", 16)
-local function start(options, body)
+local function start(options, body, how)
     data, callbacks, calls, replies = {}, {}, {}, {}
     vise.native.available = function() return true end
     vise.input.is_down, vise.input.just_pressed = no, no
     local a = boot()
     local p = {hp=if body then body[1] else 200, mx=if body then body[2] else 200, distance=1, exists=true, writes=0}
+    for key, value in how or {} do p[key] = value end
     a.cfg.tough_on = false
     a.cfg.fight_on = false
     a.cfg.guard_on = false
@@ -36,12 +37,13 @@ local function start(options, body)
     replies["ENTITY::SET_ENTITY_HEALTH"] = function(_, val)
         p.writes += 1
         if p.interrupt then p.hp, p.mx = 185, 250
-        elseif not p.refuseHP then p.hp = math.clamp(val, 0, p.mx) end
+        elseif not p.refuseHP and not (p.saint and val <= 0) then p.hp = math.clamp(val, 0, p.mx) end
     end
     local function setMax(_, val)
         p.writes += 1
         if p.refuseMax then return end
-        p.mx = val
+        p.mx = if p.short and val >= p.short then val - 1 else val -- the game rounds
+        if p.other and val < 1000 then p.mx = p.other end
         if p.clamp then p.hp = math.min(p.hp, p.mx) end
     end
     replies["ENTITY::SET_ENTITY_MAX_HEALTH"] = setMax
@@ -162,7 +164,8 @@ do
     a,p,t = start()
     p.hp=250
     a.U.ped(t)
-    check("HP-only reset above the old base is not clamped", noReaction(a) and p.hp==250 and p.writes==0)
+    check("HP-only reset above the old base is not clamped, only our maximum comes off", noReaction(a) and p.hp==250 and p.mx==200
+        and not calls["ENTITY::SET_ENTITY_HEALTH"])
     a,p,t = start({death_buffer=0})
     p.mx=350
     a.U.ped(t)
@@ -395,6 +398,122 @@ do
     t.last_hp,p.mx = p.hp,100300
     a.U.ped(t)
     check("With nothing of their own left ours comes off too",not a.S.tracked[h] and p.mx==300 and p.hp==1)
+end
+-- 7.6.4: the game's own critical hit cuts everything to a third. That isn't someone else changing their health, however little is hidden.
+do
+    for _,b in {1000,30000,100000} do
+        for _,off in {0,-1,1} do
+            local a,p,t = start({death_buffer=b})
+            assert(t.buffer==b and p.mx==200+b, tostring(p.mx))
+            local third=math.floor(p.mx/3)+off
+            check(string.format("%d hidden: a third (%d of %d) is a hit, not a new health",b,third,p.mx),not a.T.health_changed(t,third,p.mx))
+            if b==1000 then
+                check("But half of that is",a.T.health_changed(t,math.floor(third/2),p.mx) and a.T.health_changed(t,200,p.mx))
+            end
+        end
+    end
+end
+-- 7.6.4: the game rounds, and holds a maximum one lower than what it was told
+do
+    for _,k in {{1000,"only the big number"},{1,"every number"}} do
+        local a,p,t = start(nil,nil,{short=k[1]})
+        assert(t.buffer==100000 and p.mx==100199 and t.owned_max==100199 and p.hp-t.buffer>=199, tostring(p.mx))
+        for i=1,20 do a.S.now+=0.1 a.U.ped(t) end
+        check("Rounded, "..k[2]..": it stays on, and nobody takes it for another mod",a.S.tracked[h]==t and t.buffer==100000
+            and not a.T.holds[h] and a.T.odd==0)
+        a.T.forget(t,true,"idle")
+        check("Rounded, "..k[2]..": all of it comes off again",p.hp>=198 and p.hp<=200 and p.mx>=199 and p.mx<=200
+            and not a.T.holds[h] and a.T.odd==0)
+        a.S.reject[h]=nil
+        a.T.track(h)
+        t=a.S.tracked[h]
+        check("Rounded, "..k[2]..": and on again as often as it takes",t and t.buffer==100000 and (a.T.tries[h] or 0)==0)
+    end
+    local a,p,t = start(nil,{279,279},{short=1})
+    for i=1,30 do
+        a.T.forget(a.S.tracked[h],true,"idle")
+        a.S.reject[h]=nil
+        a.T.track(h)
+    end
+    a.T.forget(a.S.tracked[h],true,"idle")
+    check("Thirty times on and off costs next to nothing",p.hp>=240 and p.hp<=279 and p.mx<=279)
+end
+-- 7.6.4: whatever gets in between, nobody is left with hidden health
+do
+    for _,k in {{other=120},{other=199},{other=650}} do
+        local a,p,t = start(nil,nil,k)
+        a.T.forget(t,true,"idle")
+        check(string.format("Their maximum turns out as %d: their health is ordinary",k.other),p.hp>=1 and p.hp<=200 and p.mx==k.other)
+    end
+    local a,p,t = start()
+    p.refuseMax,p.refuseHP = true,true
+    a.T.forget(t,true,"idle")
+    a.T.hold(h,true)
+    assert(p.hp==100200 and p.mx==100200 and not a.S.tracked[h])
+    p.refuseMax,p.refuseHP = false,false
+    replies["PED::GET_MELEE_TARGET_FOR_PED"] = no
+    a.S.real += 40
+    a.T.sweep_holds()
+    check("Refused at first, it comes off someone on hold",p.hp==200 and p.mx==200)
+    a,p,t = start()
+    a.T.hold(h,true)
+    a.S.tracked[h],a.S.count = nil,0
+    p.mx = 150
+    a.S.real += 40
+    a.T.sweep_holds()
+    check("Someone on hold with more health than any maximum allows",p.hp==150 and p.mx==150)
+    a,p,t = start()
+    a.T.hold(h,true)
+    a.S.tracked[h],a.S.count = nil,0
+    p.mx,p.hp = 5000,5000
+    a.S.real += 40
+    a.T.sweep_holds()
+    check("But not another mod's numbers",p.hp==5000 and p.mx==5000)
+    a,p,t = start()
+    t.low,t.buffer,t.last_hp,p.hp = true,33300,33400,33400 -- where the game makes a knockout
+    p.mx = 150
+    a.U.ped(t)
+    check("At the game's knockout line it's the same",not a.S.tracked[h] and p.hp==100 and p.mx==150)
+    a,p,t = start({death_buffer=1000})
+    p.mx = 180
+    a.U.ped(t)
+    check("Also with the smallest hidden health",not a.S.tracked[h] and p.hp==180 and p.mx==180)
+end
+-- 7.6.4: someone the game doesn't let die
+do
+    local function die(how)
+        local a,p,t = start({log_hits=true})
+        for key,value in how do p[key]=value end
+        replies["PED::IS_PED_DEAD_OR_DYING"] = function(x) return x==h and p.hp<=0 end
+        t.let_go = true
+        a.B.add_corpse(t)
+        a.T.forget(t,false)
+        return a,p
+    end
+    local function wait(a,s)
+        for i=1,math.floor(s*10) do
+            a.S.now += 0.1
+            a.B.update_corpses()
+        end
+    end
+    local a,p = die({hp=0})
+    wait(a,30)
+    check("The dead stay dead to the mod",a.S.corpse_set[h] and #a.S.corpses==1)
+    a,p = die({})
+    wait(a,1)
+    check("Still alive: once more, and it works",p.hp==0 and a.S.corpse_set[h])
+    a,p = die({saint=true})
+    wait(a,3)
+    check("The game says no: an ordinary person again, without hidden health",p.hp==200 and p.mx==200 and not a.S.corpse_set[h]
+        and #a.S.corpses==0)
+    a.S.reject[h]=nil
+    a.T.track(h)
+    check("And the mod looks after them again",a.S.tracked[h] and a.S.tracked[h].buffer==100000)
+    a,p = die({hp=0})
+    wait(a,20)
+    p.hp = 120
+    wait(a,3)
+    check("Someone brought back to life later isn't killed again",p.hp==120 and p.mx==200 and not a.S.corpse_set[h])
 end
 do
     local a,p,t = start()

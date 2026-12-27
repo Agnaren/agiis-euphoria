@@ -1,4 +1,4 @@
-Agii's Euphoria v7.6.3 for GTA VI
+Agii's Euphoria v7.6.4 for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
@@ -39,14 +39,36 @@ Ctrl+Shift+R switches the mod on or off.
 Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
 Pressing B or closing the menu cancels any pending shortcut.
 
-NEW IN 7.6.3
+NEW IN 7.6.4
+
+- People finish getting up. In a fight they often passed out or were knocked
+  over while they were still on their way up, and the game's animation broke
+  off in the middle. Now only a bullet or their death stops them. They go down
+  about half as often, and a knockout takes as many punches as before.
+- Knives work. The mod threw people off their feet in the middle of a stab.
+  Now they bleed and scream at once, and you see how bad it is when your arm is
+  back.
+- Grabs, holds and takedowns play out to the end. People don't drop or lie down
+  in the middle of one, and the game's own knife takedowns kill.
+- Nobody is unkillable. The game rounds people's health, and the mod then let
+  go of them. They stopped reacting, and some could keep its hidden health.
+  Quick shots at someone who was just going down did nothing either. All of
+  that is fixed. On the ground, six shots to the body always kill.
+- A few more people live through a headshot. With a pistol, the first one kills
+  about 3 in 5 people on Standard and on Brutal. The second still always kills,
+  on Cinematic the third. A shotgun or a sniper rifle always kills with the
+  first.
+- Brutal is strong again. Since 7.5.6 its guns did less damage than on
+  Standard. Now every gun does more. People go down sooner and still hold on
+  longer before they die.
+- Settings and saves with the old numbers take the new ones by themselves,
+  once. Numbers you picked yourself stay.
+
+ALSO INCLUDED FROM 7.6.3
 
 - People react to your shots again. It could take minutes until the mod noticed
   anyone. Now it watches the people near you within a second, and whoever you
   aim at further away.
-- When the game changed someone's health, the mod could ignore them for good.
-  In rare cases bullets then seemed to go right through them, and nobody could
-  kill them. Now they're watched again after a few seconds.
 - Fist fights last long enough, but not forever. A knockout takes 10 to 15
   punches to the head on Standard, 7 to 11 on Realistic, 12 to 18 on Cinematic
   and 15 to 22 on Brutal. A punch to the body counts as half of one. People
@@ -57,9 +79,6 @@ NEW IN 7.6.3
 - Hurt people look hurt. After a beating or a bullet, some strolled off as if
   nothing happened. Now they limp, stumble and hold what hurts, or they come
   back at you.
-- Headshots kill more often. With a pistol, the first one kills about 4 in 5
-  people on Standard and 2 in 3 on Brutal. The second always kills, on Cinematic
-  the third.
 - A shotgun to the head always kills, and to the body it does about a quarter
   more damage. The game calls about half of its hits a hit to the leg. From up
   close, what you aim at counts now.
@@ -68,8 +87,6 @@ NEW IN 7.6.3
   times they stay down, have a last seizure and die. On the Shots tab, see
   Keeps getting up, Gets up min and max, and Out between min and max.
 - A beaten face shows blood after 3 punches and drips after 5.
-- Settings and saves with the old standard numbers take the new ones by
-  themselves, once. Numbers you picked yourself stay.
 
 ALSO INCLUDED FROM 7.6.0
 
@@ -241,6 +258,8 @@ mods/AgiisEuphoria holds only copies of your settings and saves.
 CREDITS
 
 Made by Agnar, with some help from Claude.
+Thanks to GigaChud for reporting the knives, the grabs and the people nobody
+could kill.
 Thanks to Boben and YEX for reporting problems fixed in 7.6.0.
 Thanks to Ddsuave, joykrissa and ViceLord for reporting what 7.5.6 fixes.
 Thanks to KaptenJ4F for reporting the missed shots and the raised arm.
