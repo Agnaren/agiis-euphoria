@@ -56,7 +56,7 @@ def test_files(stage: Path):
         return answers if len(requests) > 1 else answers[0]
 
     def request(op, name="", text="", **more):
-        return dict(op=op, name=name, version="7.6.4", cfg=[text[i:i + 4000] for i in range(0, len(text), 4000)], **more)
+        return dict(op=op, name=name, version="7.8.0", cfg=[text[i:i + 4000] for i in range(0, len(text), 4000)], **more)
 
     def look():
         found = ask(dict(op="look"))
@@ -78,7 +78,7 @@ def test_files(stage: Path):
     body = file.read_bytes()
     data = json.loads(body)
     check("The settings are a file people can read", done == [dict(op="wrote", ok=True, name="")]
-          and data["mod"] == "Agii's Euphoria" and data["version"] == "7.6.4" and "name" not in data
+          and data["mod"] == "Agii's Euphoria" and data["version"] == "7.8.0" and "name" not in data
           and data["settings"] == dict(aftermath=0.65, anti_launch=True, blood_on=False, gun_damage=0.46, _r=1)
           and b"\n" not in body.replace(b"\r\n", b""))
     check("They come back just the same", "".join(ask(dict(op="restore"))[0]["cfg"]) == text)
@@ -165,6 +165,7 @@ def test_detector(stage: Path, vise: Path | None):
     def read(*mode):
         packet = json.loads(subprocess.check_output([stage / "host.exe", *mode], cwd=stage, timeout=10))
         assert packet.pop("files", None) is (None if mode else True), "The packet says whether files work"
+        assert packet.pop("limbs", None) == (None if mode else "off"), "And how long bodies can be cut up"
         return packet
 
     # The fake host and its inert namesake DLL file live only in the test folder.
@@ -181,6 +182,7 @@ def test_detector(stage: Path, vise: Path | None):
     assert read() == read("nofiles") == dict(installed=False, loaded=False, venues="")
     (mods / "fight_club.dll").touch()
     test_files(stage)
+    print(subprocess.check_output([stage / "host.exe", "limbs"], cwd=stage, timeout=60).decode().strip())
     venues.write_bytes(b"\xef\xbb\xbf#Test\r\n@host|ignored\r\n" + rows.encode() + b"@crowd|none|10\n")
     packet = read()
     assert packet == dict(installed=True, loaded=False, venues=rows)

@@ -8,6 +8,28 @@ People react to bullets, punches and cars like people: they stagger, grab their 
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. In a
 fist fight they hit back, get up again and end up out cold or concussed.
 
+> **This is the beta of 7.8.0.** The new parts are checked on the PC, but they haven't been tested in the
+> real game yet, so you may find bugs. Get the
+> [beta](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.8.0-beta), or the last finished version,
+> [7.6.4](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.6.4).
+
+## New in 7.8.0
+
+- **Stab people on the ground:** with a knife, a cleaver or a machete you stab whoever lies there, also
+  the dead. Before, you mostly stomped on them. Switch it off with **Fights > Stab on the ground**.
+- **Cut up bodies any time:** the game stops that 10 seconds after someone dies. Now a body can lose limbs
+  for as long as it lies there. Switch it off with **Blood > Dismember any time**.
+- **Everyone near you is watched:** within about 100 m and up to 80 people, before you shoot. The game's
+  own list never names more than 23, so in a crowd Agii missed some of them.
+- **Nobody is let go of:** when the game changed someone's health, Agii ignored them for a few seconds,
+  and your shots only did what they do without the mod. Now it keeps watching them.
+- **The game's own disabled state:** people who are badly hurt can end up on the ground and out of the
+  fight, in the game's own animations. Before, they only lay there limp and bled.
+- **With body armor most of them do:** about 9 in 10 of those who go down from shots to the body or the
+  legs, and about half of those who live through a headshot.
+- **You set how often** with **Shots > Disabled state**. To see it right away, use **Main > Test >
+  Disabled**.
+
 ## New in 7.6.4
 
 - **People finish getting up:** in a fist fight they often passed out or were knocked over in the middle
@@ -57,8 +79,8 @@ fist fight they hit back, get up again and end up out cold or concussed.
 - **Missions and cutscenes:** Agii rests while they run, so they play the way they were made.
 - **Your saves are files:** send one to a friend, or put theirs in the folder.
 
-Want to see it right away? Open **F1 > Main > Test**, pick **Up and down**, **Concussion**,
-**Rubber body** or **Brace**, aim at someone and choose **Run test**.
+Want to see it right away? Open **F1 > Main > Test**, pick **Disabled**, **Up and down**,
+**Concussion**, **Rubber body** or **Brace**, aim at someone and choose **Run test**.
 
 ## Fight Club Compatibility
 
@@ -67,7 +89,7 @@ knockouts to Fight Club and keeps the visual blood effects. Outside the ring,
 Standard lets people take a few more shots. The menu shows a confirmation
 when you change a setting.
 
-[Download the mod](https://github.com/Agnaren/agiis-euphoria/releases/latest)
+[Download the beta](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.8.0-beta)
 or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 
 ## What it does
@@ -75,6 +97,8 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 - **Shots:** head, neck, heart, chest, belly, spine, arms and legs all play out differently. Some
   live through a first headshot: dazed, stumbling, seizing, or getting up again and again until they
   can't. Every wound makes it worse: a limp, a worse aim, groaning, until they go down or pass out.
+- **Disabled:** the badly hurt can end up in the game's own disabled state, most of all with body
+  armor. Some bleed out, and others get back up.
 - **Guns:** pistols, SMGs, rifles, shotguns and snipers each have their own deadliness, damage,
   knockdown and bleeding.
 - **Rubber bullets:** the game's rubber ammo hurts and knocks out, and people wake up sore. The stun
@@ -87,12 +111,14 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 - **Fist fights:** fighter types, stamina, jelly legs, sucker punches, grabbing a car or a wall,
   giving up, round two, a beaten face that drips.
 - **Knives and holds:** a stab bleeds and they scream at once, and the rest shows when your arm is
-  back. The game's own holds and takedowns play out to the end.
+  back. The game's own holds and takedowns play out to the end. On the ground you stab, too.
 - **Knockouts:** the arms rise slowly and lock stiff, then a seizure, then still. Many wake up later
   and walk around hurt. The game's own knockouts, with the yellow hit marker, play out the same way.
 - **Head reflex:** a head hit makes the hands snap to the head, even on the dying and the just-killed.
 - **Blood:** wounds bleed, drip as people move, and people bleed out. Blood on the ground is kept
   light so the game runs well on any PC (turn it up in the Blood tab).
+- **Bodies:** they bleed, lie still, and can lose limbs for as long as they lie there. The game stops that
+  after 10 seconds.
 - **Cars:** what happens to someone you hit depends on how fast you were going.
 - **Falls:** a fall from a height hurts by how high it was: a broken leg that gives way, a broken
   arm held to the body, lying there crying until they pass out, or out cold at once. Nobody dies on
@@ -115,7 +141,7 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.6.4.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.8.0-beta.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
@@ -215,9 +241,11 @@ health. After switching back on, the people around you are watched again within
 a few seconds.
 
 If an NPC's maximum health changes unexpectedly, or their hidden health
-suddenly drops back to ordinary levels, Euphoria stops processing the change
-as damage, leaves that NPC alone and tries them again after a few seconds.
-This is a precaution. A health value alone cannot identify who changed it.
+suddenly drops back to ordinary levels, Euphoria takes over the new numbers and
+goes on watching them. It only counts the change as damage if the game says that
+a hit caused it. If it keeps happening to the same NPC, Euphoria watches them
+without hidden health, so it never fights another mod over it. A health value
+alone cannot identify who changed it.
 
 ## Settings and presets
 
@@ -284,15 +312,19 @@ entry and exit, and check independent requests from different mods.
 Combat tests exercise the damage sliders, mounted poses, interruptions,
 6- and 11-hit finishes, dismounts and health handoffs. Reaction tests play out
 whole fights, knockouts, holds, headshots in every state, rubber bullets, blood trails
-and fresh bodies on a simulated person. Three more suites check how people are found in a crowd,
-far off and from a car, follow a head wound from the shot to the end, and play
-out takedowns, punches on the ground, getting up, knives, holds, shotgun blasts and walking off hurt.
+and fresh bodies on a simulated person. Six more suites check how people are found in a crowd,
+far off and from a car, follow a head wound from the shot to the end, play out takedowns, punches on
+the ground, getting up, knives, holds, shotgun blasts and walking off hurt, put people in the
+game's disabled state, also when the game refuses, only does half of it or ends it early, stab
+people and bodies on the ground, and check when the helper is asked to lift the limit on cutting up bodies.
 File tests write, share, rename, damage and delete settings files.
 Notification tests use the installed VISE kit's recorder to check color,
 placement, menu density and controller hints. They also simulate loading
 screens, character changes, disabled mods and repeated detector broadcasts.
 The native tests load the newly built helper in a temporary host using inert
-files in place of other mods. The ZIP is written next to the project after
+files in place of other mods. A small piece of memory laid out like the game shows
+which bytes the helper changes there, that it leaves any other code alone, and that everything
+is back at the end. The ZIP is written next to the project after
 the checks pass. The vendored [VISE header](third_party/vise/vise.h) comes from
 [VISE v0.9.0](https://github.com/letilav0/VISE/blob/v0.9.0/sdk/include/vise.h)
 under its [MIT license](third_party/vise/LICENSE.txt).
@@ -333,6 +365,7 @@ builds the game's font for its menus. That happens once.
 ## Don't use it together with
 
 - **GoreVI**'s blood pools and slow motion (turn them off in one of the two mods)
+- **Enhanced Gore**'s stabbing on the ground (turn it off in one of the two mods)
 - **BrutalFistfightsVI** (or turn off "Better fist fights" in this mod)
 - Other ragdoll or damage mods
 - Trainer one-hit kills, NPC godmode or damage multipliers
@@ -351,6 +384,10 @@ builds the game's font for its menus. That happens once.
 - The helper also [reads and writes your settings files](source/native/settings_files.hpp),
   only in `mods/AgiisEuphoria`. From a file someone sends you it takes nothing but
   numbers and on/off values. Agii then checks each one against the limits in the menu.
+- For **Dismember any time** the helper [changes two bytes](source/native/late_limbs.hpp) of the running game
+  in memory: the jump that ends it 10 seconds after a death. It does that only in game version 1.0.2.1, and
+  only if the code around it is exactly what it knows. It puts them back when you switch it off, while the
+  mod rests, and when VISE stops it. The files of your game are never changed.
 - The Luau scripts use VISE for game natives, input, menu drawing, notifications,
   script events, logging and settings storage.
 
@@ -358,7 +395,12 @@ builds the game's font for its menus. That happens once.
 
 - **Agnar**: the idea, the design, and hours of testing in game.
 - **Ddsuave**, **joykrissa** and **ViceLord** reported the problems fixed in 7.5.6.
-- **GigaChud** reported the knives, the grabs and the people nobody could kill, fixed in 7.6.4.
+- **GigaChud** reported the knives, the grabs and the people nobody could kill, fixed in 7.6.4, and
+  asked for the game's disabled state, new in 7.8.0.
+- **LonelyStar** asked for stabbing people on the ground and for cutting up bodies any time, both new in
+  7.8.0. **ChuangHoward902**'s open [Enhanced Gore](https://github.com/ChuangHoward902/gta6-enhanced-gore)
+  showed which of the game's moves the stabs are, and the open notes of
+  [VI-Katana](https://github.com/5TXdYWK/VI-Katana) where the game's 10 seconds sit.
 - **Boben** and **YEX** reported problems fixed in 7.6.0.
 - **KaptenJ4F** reported the missed shots and the raised arm.
 - **Dual_Elites** reported the Xbox B button issue.

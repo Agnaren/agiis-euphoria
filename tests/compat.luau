@@ -58,6 +58,7 @@ local function start(x,y,z,seed,packet)
     if not greet then a.C.hello=ignore end
     if packet~=false then callbacks[detector](packet or installed) end
     a.cfg.tough_on=false
+    a.cfg.game_down=0 -- the game's own disabled state has its own tests
     a.cfg.kill_anyone,a.cfg.kill_allies,a.cfg.guns_anywhere=true,true,true
     a.cfg.fight_on,a.cfg.ko_on,a.cfg.fist_ko=true,true,true
     a.cfg.bleed_on,a.cfg.ko_slowmo,a.cfg.revive_on=true,true,true
@@ -518,8 +519,8 @@ for _,case in {"custom","target","queue","idle"} do
     else
         check("Idle frame cannot write over a remote venue - "..case,noHealthWrites()
             and #a.S.pushes==0 and #a.Lab.later==0 and not calls["PED::_REQUEST_RAGDOLL_FOR_PED"])
-        tick()
-        check("Remote handoff before processing - "..case,not a.S.tracked[ped] and p.hp==960 and p.mx==960)
+        tick(26) -- a passer-by is looked up once a second
+        check("Remote handoff within a second - "..case,not a.S.tracked[ped] and p.hp==960 and p.mx==960)
     end
 end
 

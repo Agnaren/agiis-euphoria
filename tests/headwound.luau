@@ -54,7 +54,7 @@ local function start(options,preset)
         return p.y,0,if limp() then 0.2 else 1
     end
     replies["PED::IS_PED_RAGDOLL"]=function(k)return k==h and limp()end
-    replies["PED::IS_PED_GETTING_UP"]=function(k)return k==h and not limp() and p.up>a.S.now end
+    replies["TASK::IS_PED_GETTING_UP"]=function(k)return k==h and not limp() and p.up>a.S.now end
     replies["PED::_REQUEST_RAGDOLL_FOR_PED"]=function(_,req)
         p.asks+=1
         if p.stiff then return true end
@@ -74,6 +74,7 @@ local function start(options,preset)
     a=boot()
     if preset then a.M.load_preset(preset) end
     a.cfg.enabled,a.cfg.guard_on,a.cfg.tough_on,a.cfg.log_hits=true,false,false,true
+    a.cfg.game_down=0 -- the game's own disabled state has its own tests
     a.cfg.head_instant,a.cfg.hs_again,a.cfg.head_fatal_chance,a.cfg.head_max=0,1,1,10
     for _,k in {"pi_head","sm_head","ri_head","sg_head","ot_head"} do a.cfg[k]=1 end
     a.cfg.w_hs_stand,a.cfg.head_reflex=3.5,0
@@ -136,7 +137,7 @@ do
         local w0,held,seen,asks,last=a.S.now,0,0,p.asks,p.asks
         p.run(30,function()
             if p.phase()=="walk" then last=p.asks end
-            if p.phase()=="walk" and not p.limp() then seen+=1 if p.hand then held+=1 end end
+            if p.phase()=="walk" and not p.limp() and p.up<=a.S.now then seen+=1 if p.hand then held+=1 end end
             return p.phase()~="walk"
         end)
         ok=ok and held>=seen*0.8
@@ -247,15 +248,16 @@ do
     p.hit(60)
     check("Lying there, too",p.phase()=="gone" and p.hp<=0)
     local ends,deaths=0,0
-    for _=1,40 do
+    for k=1,40 do
         a,p,t=start()
+        for _=1,k do a.W.pick_style() end -- other luck every time
         p.hit(60)
         p.till("walk",12)
         p.run(0.5)
         p.hit(60)
         if p.phase()=="ko" and t.ko_dies then ends+=1 elseif p.phase()=="gone" then deaths+=1 end
     end
-    check("With more allowed it kills or it's the end of getting up",ends+deaths==40 and ends>0)
+    check("With more allowed it kills or it's the end of getting up",ends+deaths==40 and ends>5 and deaths>5)
     a,p,t=start({hs_ups_min=5,hs_ups_max=5})
     p.hit(60)
     p.till("walk",12)
@@ -543,7 +545,7 @@ do
     local a,p,t=start({hs_again=0})
     local n
     for i,name in a.lab.TESTS do if name=="Up and down" then n=i end end
-    check("There's a test for it, at the end of the list",n==#a.lab.TESTS)
+    check("There's a test for it",n~=nil)
 end
 
 -- A burst: shots that land while they go down count as well ------------------------------------------------

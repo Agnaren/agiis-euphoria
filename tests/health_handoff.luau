@@ -13,6 +13,7 @@ local function check(label, ok)
 end
 
 local h, player = string.rep("a", 16), string.rep("p", 16)
+local p_is -- (the numbers the game has for them)
 local function start(options, body, how)
     data, callbacks, calls, replies = {}, {}, {}, {}
     vise.native.available = function() return true end
@@ -20,6 +21,7 @@ local function start(options, body, how)
     local a = boot()
     local p = {hp=if body then body[1] else 200, mx=if body then body[2] else 200, distance=1, exists=true, writes=0}
     for key, value in how or {} do p[key] = value end
+    p_is = function(hp, mx) return p.hp==hp and p.mx==mx end
     a.cfg.tough_on = false
     a.cfg.fight_on = false
     a.cfg.guard_on = false
@@ -38,6 +40,7 @@ local function start(options, body, how)
         p.writes += 1
         if p.interrupt then p.hp, p.mx = 185, 250
         elseif not p.refuseHP and not (p.saint and val <= 0) then p.hp = math.clamp(val, 0, p.mx) end
+        if p.nudge and val > 1000 and not p.nudged then p.mx += p.nudge p.nudged = true end -- the game moves the maximum too
     end
     local function setMax(_, val)
         p.writes += 1
@@ -73,6 +76,14 @@ local function noReaction(a)
         and not calls["PED::RESURRECT_PED"] and not calls["ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY"]
 end
 
+-- 7.7.0: someone whose health another script (or the game) sets is watched on from the start, with exactly that health
+local function watchedOn(a, t, hp, mx)
+    local n = a.S.tracked[h]
+    return n ~= nil and n ~= t and n.state=="watch" and n.wounds==0 and n.buffer==0 and n.extra==0 and n.base_max==mx
+        and n.owned_max==mx and n.last_hp==hp and p_is(hp,mx) and a.S.count==1 and a.S.stats.kos==0 and a.S.stats.kills==0
+        and not calls["TASK::CLEAR_PED_TASKS"] and not calls["PED::_REQUEST_RAGDOLL_FOR_PED"] and not calls["PED::RESURRECT_PED"]
+end
+
 for _, ko in {true, false} do
     local a,p,t = start({ko_on=ko})
     assert(p.hp==100200 and p.mx==100200)
@@ -80,7 +91,7 @@ for _, ko in {true, false} do
     p.hp, p.mx = 200, 200
     a.U.ped(t)
     check(if ko then "Melee health reset does not cause a false KO" else "Reset with KO off does not trigger death",
-        noReaction(a) and p.hp==200 and p.mx==200 and p.writes==0)
+        watchedOn(a,t,200,200) and p.writes==0)
 end
 
 do
@@ -95,26 +106,26 @@ do
         return true
     end
     a.Scan.near()
-    check("Neither melee nor proximity reacquires a released foreign NPC", noReaction(a) and p.writes==0)
+    check("Neither melee nor proximity reacquires a released foreign NPC in the same moment", noReaction(a) and p.writes==0)
     p.distance=150
+    replies["PED::GET_MELEE_TARGET_FOR_PED"], replies["PED::GET_CLOSEST_PED"] = no, no
     runTicks(15)
     check("Distance does not expire a confirmed conflict", p.writes==0 and a.T.holds[h].external)
-    replies["PED::GET_MELEE_TARGET_FOR_PED"], replies["PED::GET_CLOSEST_PED"] = no, no
-    runTicks(35)
+    runTicks(20)
     check("Settled health ends the hold after a few seconds", not a.T.holds[h] and a.T.tries[h]==1 and p.writes==0)
     a.T.hold(h, true)
-    p.hp, p.mx = 250, 250
+    p.hp, p.mx = 100, 900
     for i=1,140 do
-        p.hp = 100 + i%50
+        p.hp = 100 + i
         callbacks.tick(0.1)
     end
-    check("A changed health waits longer the next time", a.T.holds[h] and p.writes==0)
+    check("Health that is still going up isn't settled", a.T.holds[h] and p.writes==0)
     for i=1,100 do
-        p.hp = 100 + i%50 + (i%7)
+        p.hp = 240 + 5*i
         a.S.real += 5
         a.T.sweep_holds()
     end
-    check("Health another mod keeps changing is never taken over", a.T.holds[h] and p.writes==0)
+    check("However long that takes", a.T.holds[h] and p.writes==0)
     p.hp, p.mx = 5000, 5000
     for i=1,20 do
         a.S.real += 5
@@ -124,12 +135,10 @@ do
     p.hp, p.mx = 250, 250
     a.T.tries[h] = 6
     a.T.holds[h].at = a.S.real
-    for i=1,5 do
-        a.S.real += 5
-        a.T.sweep_holds()
-    end
-    check("After many times it takes half a minute", a.T.holds[h] and p.writes==0)
-    for i=1,3 do
+    a.S.real += 7.5
+    a.T.sweep_holds()
+    check("After many times it takes eight seconds", a.T.holds[h] and a.T.holds[h].hp~=250 and p.writes==0)
+    for i=1,2 do
         a.S.real += 5
         a.T.sweep_holds()
     end
@@ -159,12 +168,12 @@ do
     a.S.melee_t = a.S.now
     p.hp=175
     a.U.ped(t)
-    check("HP-only reset removes the owned maximum without changing HP", noReaction(a)
-        and p.hp==175 and p.mx==200 and not calls["ENTITY::SET_ENTITY_HEALTH"])
+    check("HP-only reset removes the owned maximum without changing HP", watchedOn(a,t,175,200)
+        and not calls["ENTITY::SET_ENTITY_HEALTH"])
     a,p,t = start()
     p.hp=250
     a.U.ped(t)
-    check("HP-only reset above the old base is not clamped, only our maximum comes off", noReaction(a) and p.hp==250 and p.mx==200
+    check("HP-only reset above the old base is not clamped, only our maximum comes off", watchedOn(a,t,250,200)
         and not calls["ENTITY::SET_ENTITY_HEALTH"])
     a,p,t = start({death_buffer=0})
     p.mx=350
@@ -177,16 +186,16 @@ do
     a,p,t = start()
     p.hp,p.mx=100150,250
     a.U.ped(t)
-    check("A new maximum alone doesn't leave our hidden health on them", noReaction(a) and p.hp==150 and p.mx==250)
+    check("A new maximum alone doesn't leave our hidden health on them", watchedOn(a,t,150,250))
     a,p,t = start()
     p.hp,p.mx=100200,150
     a.U.ped(t)
-    check("Nor more health than the new maximum", noReaction(a) and p.hp==150 and p.mx==150)
+    check("Nor more health than the new maximum", watchedOn(a,t,150,150))
     a,p,t=start({tough_on=true,tough_chance=1,tough_min=1.5,tough_max=1.5})
     assert(p.mx==100300 and p.hp==100300)
     p.hp,p.mx=120,240
     a.U.ped(t)
-    check("Toughness and hidden health leave a replacement maximum intact", noReaction(a) and p.hp==120 and p.mx==240 and p.writes==0)
+    check("Toughness and hidden health leave a replacement maximum intact", watchedOn(a,t,120,240) and p.writes==0)
     a,p,t=start()
     p.hp,p.mx=0,220
     a.S.shot_t=a.S.now
@@ -213,8 +222,8 @@ do
     p.hp,p.mx=155,180
     a.U.ped(t)
     check("A changed maximum during a KO releases control without taking a new task",
-        not a.S.tracked[h] and calls["PED::SET_PED_KEEP_TASK"][2]==false and not calls["TASK::CLEAR_PED_TASKS"]
-        and not calls["ENTITY::SET_ENTITY_HEALTH"] and p.hp==155)
+        a.S.tracked[h]~=t and a.S.tracked[h].state=="watch" and calls["PED::SET_PED_KEEP_TASK"][2]==false
+        and not calls["TASK::CLEAR_PED_TASKS"] and not calls["ENTITY::SET_ENTITY_HEALTH"] and p.hp==155)
     a,p,t=start({death_buffer=1000})
     p.hp=975
     check("A normal hit through a smaller buffer remains eligible for reactions",a.T.check_health(t,p.hp) and a.S.tracked[h]==t)
@@ -223,7 +232,7 @@ do
     a,p,t=start({death_buffer=1000})
     p.hp=200
     a.U.ped(t)
-    check("Small buffer still detects a reset to normal HP",p.hp==200 and p.mx==200 and noReaction(a))
+    check("Small buffer still detects a reset to normal HP",watchedOn(a,t,200,200))
     a,p,t=start()
     p.hp,p.mx=250,250
     replies["ENTITY::GET_ENTITY_MAX_HEALTH"]=function() error("not readable") end
@@ -246,12 +255,14 @@ do
     a,p,t=start()
     p.hp,p.mx=250,250
     a.T.apply_buffer(t)
-    check("Pending buffer retry cannot replace outside health",noReaction(a) and p.writes==0)
+    check("Pending buffer retry cannot replace outside health",a.S.tracked[h]==t and p.hp==250 and p.mx==250 and p.writes==0)
+    a.U.ped(t)
+    check("And the next look takes that over",watchedOn(a,t,250,250) and p.writes==0)
     a,p,t=start({death_buffer=0})
     t.buf_want=100000
     p.interrupt=true
     a.T.apply_buffer(t)
-    check("An interrupted buffer write cannot run a fallback over new values",p.mx==250 and p.hp==185 and noReaction(a))
+    check("An interrupted buffer write cannot run a fallback over new values",watchedOn(a,t,185,250))
     a,p,t=start()
     replies["ENTITY::SET_ENTITY_MAX_HEALTH"]=function() p.hp,p.mx=220,270 end
     a.T.forget(t,true)
@@ -279,12 +290,12 @@ do
     a.M.update_pause()
     check("Opening the menu while disabled does not alter game time",not calls["MISC::SET_TIME_SCALE"])
     a.M.open=false
+    replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
     toggle()
-    runTicks(30)
+    runTicks(15)
     check("Rapid re-enable keeps released nearby NPCs out", a.cfg.enabled and not a.S.tracked[h] and p.writes==0)
     p.distance=75
-    replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
-    runTicks(30)
+    runTicks(45)
     check("A new maximum while it was off: they take a few seconds longer",not a.T.holds[h] and p.writes==0)
     a,p,t=start()
     toggle()
@@ -301,6 +312,7 @@ do
     check("Off for longer: as soon as it's back on",a.S.tracked[h] and p.hp==100200)
     a,p,t=start()
     p.hp,p.mx=250,250
+    replies["PED::GET_MELEE_TARGET_FOR_PED"]=no
     toggle()
     toggle()
     runTicks(20)
@@ -378,26 +390,37 @@ do
     end
 end
 do
-    for _,k in {{100300,300,200},{200,200,200},{150,150,150},{1000000,1000000,200}} do
+    for _,k in {{200,200,200},{150,150,150},{1000000,1000000,200},{100040,100040,200},{102500,102500,200}} do
         local a,p,t = start()
         p.mx = k[1]
         a.U.ped(t)
         check(string.format("Another mod sets their maximum to %d: ours comes off (%d of %d)",k[1],k[3],k[2]),
-            not a.S.tracked[h] and p.mx==k[2] and p.hp==k[3])
+            watchedOn(a,t,k[3],k[2]))
+    end
+    for _,k in {{100300,300},{100150,150},{101000,1000},{100050,50}} do
+        local a,p,t = start()
+        p.mx = k[1]
+        a.U.ped(t)
+        check(string.format("A maximum of %d is theirs plus ours: theirs is %d now, and nothing else changes",k[1],k[2]),a.S.tracked[h]==t
+            and t.base_max==k[2] and t.owned_max==k[1] and t.buffer==100000 and t.last_hp==100200 and t.wounds==0 and p.writes==0)
+        a.T.forget(t,true,"idle")
+        check(string.format("Let go, all of ours comes off (%d of %d)",math.min(200,k[2]),k[2]),p.mx==k[2] and p.hp==math.min(200,k[2]))
     end
     local a,p,t = start()
     p.mx,p.hp = 5000,5000
     a.U.ped(t)
-    check("Both changed: theirs from now on",not a.S.tracked[h] and p.mx==5000 and p.hp==5000)
+    check("Both changed: theirs from now on",watchedOn(a,t,5000,5000))
     a,p,t = start()
     p.mx,p.hp = 90000,90000
     a.U.ped(t)
-    check("Also when theirs is nearly as high as ours",not a.S.tracked[h] and p.mx==90000 and p.hp==90000)
+    check("Also when theirs is nearly as high as ours",watchedOn(a,t,90000,90000))
     a,p,t = start()
     p.hp = t.buffer-20 -- on the ground, and nothing of their own left
     t.last_hp,p.mx = p.hp,100300
     a.U.ped(t)
-    check("With nothing of their own left ours comes off too",not a.S.tracked[h] and p.mx==300 and p.hp==1)
+    check("Nothing of their own left, and a new maximum: they stay as badly off",a.S.tracked[h]==t and t.base_max==300 and a.T.real(t)==-20)
+    a.T.forget(t,true,"idle")
+    check("Let go, ours comes off too",p.mx==300 and p.hp>=1 and p.hp<=300)
 end
 -- 7.6.4: the game's own critical hit cuts everything to a third. That isn't someone else changing their health, however little is hidden.
 do
@@ -473,11 +496,11 @@ do
     t.low,t.buffer,t.last_hp,p.hp = true,33300,33400,33400 -- where the game makes a knockout
     p.mx = 150
     a.U.ped(t)
-    check("At the game's knockout line it's the same",not a.S.tracked[h] and p.hp==100 and p.mx==150)
+    check("At the game's knockout line it's the same",watchedOn(a,t,100,150))
     a,p,t = start({death_buffer=1000})
     p.mx = 180
     a.U.ped(t)
-    check("Also with the smallest hidden health",not a.S.tracked[h] and p.hp==180 and p.mx==180)
+    check("Also with the smallest hidden health",watchedOn(a,t,180,180))
 end
 -- 7.6.4: someone the game doesn't let die
 do
@@ -514,6 +537,23 @@ do
     p.hp = 120
     wait(a,3)
     check("Someone brought back to life later isn't killed again",p.hp==120 and p.mx==200 and not a.S.corpse_set[h])
+end
+-- 7.7.0: the game often moves the maximum of tough people by one right after their health is set ("100270 of 100270, it
+-- was 270 of 270" in the logs). They were let go of then, for seconds.
+for _, health in {100, 180, 200, 279} do
+    for _, how in {{nudge=1}, {nudge=-1}, {nudge=1,short=1}, {nudge=-1,short=1000}} do
+        local label = string.format("(%d, moved by %d%s)",health,how.nudge,if how.short then ", rounded" else "")
+        local a,p,t = start({tough_on=true,tough_chance=1,tough_min=1.5,tough_max=1.5},{health,health},how)
+        for i=1,60 do
+            a.S.now += 0.1
+            if a.S.tracked[h] then a.U.ped(a.S.tracked[h]) end
+        end
+        local n = a.S.tracked[h]
+        check("Tough people stay watched when the game moves their maximum "..label,n==t and n.buffer==100000 and n.extra>0
+            and not a.T.holds[h] and (a.T.tries[h] or 0)==0)
+        a.T.forget(n,true)
+        check("And they get their own health back "..label,math.abs(p.hp-health)<=2 and math.abs(p.mx-health)<=2)
+    end
 end
 do
     local a,p,t = start()

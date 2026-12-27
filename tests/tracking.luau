@@ -58,6 +58,7 @@ local function start()
     end
     local a=boot()
     a.cfg.enabled,a.cfg.tough_on,a.cfg.guard_on,a.cfg.menu_pause=true,false,false,true
+    a.cfg.game_down=0 -- the game's own disabled state has its own tests
     a.cfg.log_hits=true
     callbacks.tick(1/60)
     assert(a.S.tracked[h] and p.hp[h]==100200)

@@ -125,6 +125,7 @@ local function start(options)
     local a=boot()
     callbacks["agiis_euphoria.detector.v1"]({installed=true,loaded=true,venues=detectorRows})
     a.cfg.tough_on,a.cfg.guard_on,a.cfg.sucker_chance=false,false,0
+    a.cfg.game_down=0 -- the game's own disabled state has its own tests
     a.standard={a.cfg.ko_fist_min,a.cfg.ko_fist_max}
     a.cfg.ko_fist_min,a.cfg.ko_fist_max=15,22 -- Brutal: the long version
     tick(2)
@@ -401,15 +402,15 @@ do
     p.hp,p.mx,p.writes=941,1080,0
     tick(4)
     check("An external health controller cancels the KO without writing",p.writes==0 and p.hp==941
-        and p.mx==1080 and a.S.stats.kos==0 and not a.S.tracked[opponent])
+        and p.mx==1080 and a.S.stats.kos==0 and a.S.tracked[opponent]~=t and a.S.tracked[opponent].state=="watch")
 end
 do
     local a,p,t=start()
     p.switch=true
     hit(p,66755)
     tick(3)
-    check("Mid-write takeover is left alone",p.writes==1 and p.hp==941 and p.mx==1080
-        and not a.S.tracked[opponent] and a.S.stats.kos==0)
+    check("Mid-write takeover: nothing more is written",p.writes==1 and p.hp==941 and p.mx==1080
+        and a.S.tracked[opponent]~=t and a.S.tracked[opponent].state=="watch" and a.S.stats.kos==0)
 end
 do
     local a,p,t=start()

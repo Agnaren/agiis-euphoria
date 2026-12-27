@@ -1,8 +1,17 @@
-Agii's Euphoria v7.6.4 for GTA VI
+Agii's Euphoria v7.8.0 BETA for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
 https://github.com/Agnaren/agiis-euphoria
+
+THIS IS A BETA
+
+The new parts are checked on the PC, but they haven't been tested in the real
+game yet, so you may find bugs. The last finished version is 7.6.4, on the
+GitHub page under Releases. To go back, copy its files over these. Your
+settings and saves stay.
+Found a bug? Turn on Main > Log hits, play until it happens again and close the
+game. Then tell us what you did, and send vise.log from your game folder.
 
 INSTALL OR UPDATE
 
@@ -24,8 +33,8 @@ Fight Club VI is optional.
 3. Start the game and press F1. On a controller, hold R1 and press D-pad Up.
 
 The two libraries are required even if you do not use Fight Club.
-AgiisCompatibility.asi detects Fight Club and keeps your saves as files.
-The mod itself runs in Luau.
+AgiisCompatibility.asi detects Fight Club, keeps your saves as files and lifts
+the game's limit on cutting up bodies. The mod itself runs in Luau.
 Leave the VISE file size limit alone.
 
 CONTROLS
@@ -39,7 +48,44 @@ Ctrl+Shift+R switches the mod on or off.
 Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
 Pressing B or closing the menu cancels any pending shortcut.
 
-NEW IN 7.6.4
+NEW IN 7.8.0
+
+- With a knife, a cleaver or a machete you stab whoever lies on the ground,
+  also the dead. Before, you mostly stomped on them. It's the game's own move,
+  it bleeds, and a few of them kill someone who's down. Fights > Stab on the
+  ground switches it off. If the game doesn't take the stab, you stomp the way
+  you did before, and vise.log says so.
+- You can cut up bodies for as long as they lie there. The game stops that 10
+  seconds after someone dies. Which weapons cut off what is still up to the
+  game. Blood > Dismember any time switches it off, and Works here says if it
+  works on your PC. AgiisCompatibility.asi does it: it changes two bytes of the
+  running game in memory and puts them back. Your game's files stay as they are.
+- Everyone within about 100 m is watched before you shoot, up to 80 people. The
+  game's own list never names more than 23, and people in cars and animals take
+  places on it, so in a crowd the mod missed some of them. Someone who gets out
+  of a car near you is watched at once. With VISE 1.1 or newer there's a full
+  list of everyone, and the mod uses that.
+- Nobody is let go of. When someone's health wasn't what the mod expected, it
+  took that for another mod and ignored them for 3 to 8 seconds. Your shots only
+  did what they do without the mod then. Now it keeps watching them. It happened
+  most to tough people. If someone's health keeps changing, the mod watches them
+  without hidden health.
+- People who are badly hurt can end up in the game's own disabled state: on the
+  ground and out of the fight, in the game's own animations. Before, they only
+  lay there limp and bled. The mod kept them out of it, because it blocks the
+  game's critical hits and gives people hidden health.
+- With body armor it happens most. About 9 in 10 of those who go down from
+  shots to the body or the legs are disabled, and about half of those who live
+  through a headshot. Without armor it's about half of those who'd lie there
+  otherwise.
+- Some of them bleed out, others get back up after a while. A shot to the head
+  kills them, or a few to the body. The rest of a burst hardly ever kills
+  someone with body armor while they're going down.
+- New on the Shots tab: Disabled state sets how often. At 0% people go down the
+  way they did before. Works here says if the game takes it. If it doesn't, they
+  go down the way they did before, too.
+
+ALSO INCLUDED FROM 7.6.4
 
 - People finish getting up. In a fight they often passed out or were knocked
   over while they were still on their way up, and the game's animation broke
@@ -118,6 +164,7 @@ TRY IT
 In free roam, aim at someone, open F1 > Main, pick a reaction under Test and
 select Run test.
 
+- Disabled. The game's own disabled state. A message says if the game took it.
 - Up and down. Shot in the head, up again, down again, until they can't.
 - Head shot and Concussion. The hand goes up to the head and stays there.
 - Frozen. The hand rises from the wound and goes back, and the eyes follow.
@@ -217,6 +264,7 @@ are now. If the file in scripts/.data is ever lost, the mod reads these again.
 CONFLICTS
 
 - In GoreVI, turn off duplicate blood pools and slow motion in one mod.
+- Enhanced Gore can stab people on the ground too. Switch it off in one mod.
 - With BrutalFistfightsVI, turn off Better fist fights in Agii.
 - Avoid other damage and ragdoll mods, trainer one-hit kills, NPC godmode
   and damage multipliers.
@@ -244,6 +292,9 @@ seconds after you're in the game.
      pack or loader has probably replaced VISE's xinput1_4.dll.
 Still nothing? Send us vise.log and say if you saw a message.
 
+If Blood > Works here says "old plugin file" or "plugin missing", copy
+plugins/AgiisCompatibility.asi from the ZIP as well.
+
 If the menu flickers, try tick_hz = 240 in vise.ini.
 
 If Fight Club is installed, Main should show Auto. If it shows Default
@@ -259,7 +310,11 @@ CREDITS
 
 Made by Agnar, with some help from Claude.
 Thanks to GigaChud for reporting the knives, the grabs and the people nobody
-could kill.
+could kill, and for asking for the game's disabled state.
+Thanks to LonelyStar for asking for stabbing people on the ground and cutting up
+bodies any time, to ChuangHoward902, whose open mod Enhanced Gore shows which
+moves the stabs are, and to VI-Katana, whose open notes show where the game's 10
+seconds sit.
 Thanks to Boben and YEX for reporting problems fixed in 7.6.0.
 Thanks to Ddsuave, joykrissa and ViceLord for reporting what 7.5.6 fixes.
 Thanks to KaptenJ4F for reporting the missed shots and the raised arm.

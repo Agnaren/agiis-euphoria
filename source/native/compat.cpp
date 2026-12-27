@@ -1,6 +1,7 @@
-// Agii's Euphoria. VISE 1.3+ plugin without game natives or hooks. It does two things for the script:
+// Agii's Euphoria. VISE 1.3+ plugin without game natives or hooks. It does three things for the script:
 // it says whether Fight Club is installed and where its rings are (never loading or calling that mod),
-// and it keeps the settings and saves as files (settings_files.hpp).
+// it keeps the settings and saves as files (settings_files.hpp), and it lifts the game's 10-second limit
+// on cutting up bodies while the script asks for that (late_limbs.hpp).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -9,23 +10,29 @@
 #include <string>
 #include <string_view>
 #include "settings_files.hpp"
+#include "late_limbs.hpp"
 
 namespace {
 namespace fs = std::filesystem;
 constexpr char kEvent[] = "agiis_euphoria.detector.v1";
 constexpr wchar_t kFightClub[] = L"fight_club.dll";
-constexpr char kVersion[] = "7.6.4";
+constexpr char kVersion[] = "7.8.0";
 constexpr size_t kEventLimit = 16384;
 
 const vise_host_api_v1* api = nullptr;
 vise_handle_t token{};
 vise_handle_t requests{};
+vise_handle_t wishes{};
 files::Shelf shelf;
+limbs::Limit limbLimit;
+const char* limbState = "off";
+int limbWish = -1; // what the script asked for last, -1 when that's done
 std::string snapshot;
 double elapsed = 2;
 bool loaded = false;
 bool warned = false;
 bool keepsFiles = false;
+bool cutsLimbs = false;
 
 vise_str_view_t view(std::string_view s) noexcept { return {s.data(), s.size()}; }
 
@@ -84,11 +91,18 @@ std::string scan(bool inProcess) {
     if (!inProcess && attr == INVALID_FILE_ATTRIBUTES &&
         error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return {};
     const bool present = inProcess || (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
-    const std::string end = keepsFiles ? "\",\"files\":true}" : "\"}";
-    if (!present) return "{\"installed\":false,\"loaded\":false,\"venues\":\"" + end;
+    if (!present) return "{\"installed\":false,\"loaded\":false,\"venues\":\"\"";
     const auto path = mods / L"FightClub" / L"venues.txt";
     return std::string("{\"installed\":true,\"loaded\":") + (inProcess ? "true" : "false")
-        + ",\"venues\":\"" + coordinates(path) + end;
+        + ",\"venues\":\"" + coordinates(path) + '"';
+}
+
+// What was found, and what this plugin can do for the script.
+std::string packet() {
+    std::string all = snapshot;
+    if (keepsFiles) all += ",\"files\":true";
+    if (cutsLimbs) all += std::string(",\"limbs\":\"") + limbState + '"';
+    return all + '}';
 }
 
 void VISE_CALL onRequest(void*, vise_str_view_t, vise_str_view_t payload) noexcept {
@@ -96,6 +110,17 @@ void VISE_CALL onRequest(void*, vise_str_view_t, vise_str_view_t payload) noexce
         if (payload.data && payload.len <= VISE_EVENT_MAX_PAYLOAD_BYTES) shelf.ask({payload.data, payload.len});
     } catch (...) {
         // Out of memory. The script sends everything again at the next start.
+    }
+}
+
+void VISE_CALL onWish(void*, vise_str_view_t, vise_str_view_t payload) noexcept {
+    try {
+        files::Value ask;
+        if (!payload.data || payload.len > 64 || !files::Reader({payload.data, payload.len}).read(ask)) return;
+        const auto* on = ask.get("on");
+        if (on && on->kind == files::Value::Kind::flag) limbWish = on->on ? 1 : 0;
+    } catch (...) {
+        // Out of memory. The script asks again after the next packet.
     }
 }
 
@@ -115,6 +140,11 @@ void VISE_CALL tick(void*, double dt) noexcept {
         // A file we can't handle must never unwind into the VISE host.
     }
     elapsed += dt;
+    if (limbWish >= 0) {
+        limbState = limbLimit.set(*api, limbWish == 1);
+        limbWish = -1;
+        elapsed = 2; // say so right away
+    }
     if (elapsed < 2.0) return;
     elapsed = 0;
     try {
@@ -126,7 +156,7 @@ void VISE_CALL tick(void*, double dt) noexcept {
             loaded = inProcess;
         }
         if (!snapshot.empty() &&
-            api->emit_event(api->ctx, view(kEvent), view(snapshot), VISE_EVENT_EMIT_NONE) == VISE_OK) return;
+            api->emit_event(api->ctx, view(kEvent), view(packet()), VISE_EVENT_EMIT_NONE) == VISE_OK) return;
     } catch (...) {
         // A failed read must never unwind into the VISE host.
     }
@@ -149,12 +179,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     snapshot.clear();
     warned = false;
     shelf = {};
+    limbLimit = {};
+    limbState = "off";
+    limbWish = -1;
     const auto result = host->register_tick(host->ctx, tick, nullptr, &token);
     if (result != VISE_OK) return result;
     api = host;
     // Without this the mod still works, only the files are missing.
-    keepsFiles = host->subscribe_event && host->unsubscribe_event
-        && host->subscribe_event(host->ctx, view(files::kAsk), onRequest, nullptr, &requests) == VISE_OK;
+    const bool listens = host->subscribe_event && host->unsubscribe_event;
+    keepsFiles = listens && host->subscribe_event(host->ctx, view(files::kAsk), onRequest, nullptr, &requests) == VISE_OK;
+    cutsLimbs = listens && host->subscribe_event(host->ctx, view(limbs::kAsk), onWish, nullptr, &wishes) == VISE_OK;
     return VISE_OK;
 }
 
@@ -162,10 +196,12 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     if (api && host == api) {
         if (vise_handle_valid(token)) host->unregister_tick(host->ctx, token);
         if (keepsFiles) host->unsubscribe_event(host->ctx, requests);
+        if (cutsLimbs) host->unsubscribe_event(host->ctx, wishes);
+        limbLimit.giveBack();
     }
     api = nullptr;
-    token = requests = {};
-    keepsFiles = false;
+    token = requests = wishes = {};
+    keepsFiles = cutsLimbs = false;
     shelf = {};
     snapshot.clear();
 }

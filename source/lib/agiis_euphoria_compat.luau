@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Combat tracking never owns the visual observers.
-local Compat = {version = "7.6.4"}
+local Compat = {version = "7.8.0"}
 local EVENT = "agiis_euphoria.compat.v1"
 local DETECTOR = "agiis_euphoria.detector.v1"
 
@@ -250,6 +250,58 @@ local function settingsFiles(ctx)
 		end)
 	end
 	return Files
+end
+
+-- Bodies can lose limbs for as long as they lie there (Blood > Dismember any time). The game stops that 10 seconds
+-- after someone dies, deep in its own code where no script gets to. The plugin takes that one check out of the running
+-- game while we ask for it, and puts it back (late_limbs.hpp). Switched off, at rest or gone, the game is as it was.
+local LIMBS = "agiis_euphoria.limbs.v1"
+local LIMBS_LOG = {
+	on="bodies: they can lose limbs for as long as they lie there (the game stops that after 10 seconds)",
+	other="bodies: another mod already lifts the game's 10 seconds for cutting them up",
+	unknown="bodies: they can lose limbs for 10 seconds, as in the game. The plugin doesn't know this version of the game",
+	refused="bodies: they can lose limbs for 10 seconds, as in the game. Windows refused the change",
+}
+local LIMBS_ROW = { on="yes", other="yes, by another mod", unknown="no, other game version", refused="no, Windows said no" }
+
+local function lateLimbs(ctx)
+	local C,S,cfg=ctx.C,ctx.S,ctx.cfg
+	local Limbs={}
+	local plugin,state,asked,again=false,nil,false,0
+
+	local function ask(on)
+		asked=on
+		pcall(ctx.events.emit,LIMBS,{on=on})
+	end
+
+	-- With every packet of the plugin: how it is right now. One from before v7.8.0 says nothing about it.
+	function Limbs.heard(now)
+		plugin=true
+		if type(now)~="string" then return end
+		state=now
+		if now=="on" then asked=true elseif now=="off" then asked=false end
+		if LIMBS_LOG[now] then ctx.log_once("limbs "..now,LIMBS_LOG[now]) end
+	end
+
+	function Limbs.tick()
+		local on=cfg.enabled==true and cfg.late_limbs==true and not C.mode
+		if state and on~=asked and S.real>=again then
+			again=S.real+1
+			ask(on)
+		end
+	end
+
+	function Limbs.stop()
+		if asked then ask(false) end
+	end
+
+	function Limbs.info()
+		if not plugin then return if S.real<8 then "starting" else "no, plugin missing" end
+		if not state then return "no, old plugin file" end
+		if LIMBS_ROW[state] then return LIMBS_ROW[state] end
+		return if not cfg.enabled or not cfg.late_limbs then "off" elseif C.mode then "the mod rests" else "starting"
+	end
+	return Limbs
 end
 
 -- The controller (Main > Pad: hold and Pad: press). Hold a button, press a direction on the D-pad: the menu opens,
@@ -846,22 +898,35 @@ local function fading(ctx)
 end
 
 -------------------------------------------------------------------------------------------------
--- Finding people (v7.6.2). The game keeps a list of everyone around you. Up to v7.6.0 the mod only used it once it
--- already watched two of the people on it, and the game's search for the closest person hardly ever finds anyone.
--- So it could take minutes until someone was watched, and until then no shot showed. One good look is enough now.
+-- Finding everyone (v7.6.2, v7.7.0). The mod can only react to people it watches, so it has to know who is there
+-- before you shoot. The best of these that works:
+-- * VISE 1.1 and newer can list every person in the game.
+-- * The game keeps a list of the people around you. It stops at 23 or so, and people in cars and animals take places
+--   on it. Those on it have lists of their own: from one to the next it goes through a whole crowd.
+-- * The game's search for the closest person, which hardly ever finds anyone, and whoever you aim at.
+-- Are there more people than places, the nearest are watched.
 -------------------------------------------------------------------------------------------------
 local NOBODY = string.rep("\0", 16)
 
 local function finder(ctx)
 	local S, K, cfg, C, N, T, F = ctx.S, ctx.K, ctx.cfg, ctx.C, ctx.N, ctx.T, ctx.F
-	local U, Rl, Scan, memory = ctx.U, ctx.Rl, ctx.Scan, ctx.memory
+	local U, W, Rl, Scan, memory = ctx.U, ctx.W, ctx.Rl, ctx.Scan, ctx.memory
 	local call, valid, log = ctx.call, ctx.valid, ctx.log
+
+	local REACH = 100 -- metres: as far as people are watched without being aimed at
+	local CUT = 20 -- the game's list never held more than 23: with this many on it someone may be missing
+	local ALL = "VISE::" .. "_POOL_SNAPSHOT" -- (in two parts: the checkers of older VISEs don't know it. It's only called where it exists)
+	Scan.all_ok = nil :: boolean? -- VISE's list of everyone: nil until it's tried
+	Scan.all_on = false -- the last look used it
+	Scan.all_fails, Scan.all_next = 0, 0.0
+	Scan.more = 0 -- how many the people around you added to the game's list
+	Scan.round_t = -1.0 -- world time of the last look round
 
 	Scan.nb = buffer.create(2048)
 	Scan.nb_mem = nil :: buffer? -- the last copy, for the log
 	Scan.nb_ok = false -- it makes sense in this game
 	Scan.nb_off = false -- it can't be asked right now
-	Scan.nb_full = nil :: boolean? -- false: the last list held everyone
+	Scan.nb_full = nil :: boolean? -- false: the last look held everyone
 	Scan.nb_n = 0 -- how many were on it
 	Scan.nb_tries, Scan.nb_fails = 0, 0
 	Scan.nb_next = 0.0
@@ -925,6 +990,7 @@ local function finder(ctx)
 	-- For the log (Main > Log hits): who is watched, who isn't and why, and what became of your shots
 	---------------------------------------------------------------------------------------------
 	local left = {} :: { [string]: number } -- why the others on the list aren't watched
+	local lost = {} :: { [string]: number } -- your shots at someone that got no reaction, and why
 	local seen = { next = 10.0, shots = 0, at = 0, hits = 0, blows = 0, said = 0, shot_t = -9.0 }
 	local open = nil :: { [string]: any }? -- your last shot at someone, until it shows
 	Scan.ray_h = nil :: string? -- who the last ray from your crosshair ended on
@@ -939,6 +1005,8 @@ local function finder(ctx)
 			return "kept out"
 		elseif Rl.ally(h) and not Rl.fair(h) then
 			return "on your side"
+		elseif T.disabled(h) then
+			return "disabled by the game"
 		end
 		local ok, v = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false)
 		if ok and v == true then
@@ -975,8 +1043,11 @@ local function finder(ctx)
 			local t = open.t
 			if S.tracked[t.handle] == t and (t.felt_t or -9) < open.at and t.state ~= "car" then
 				local hp = N.health(t.handle)
-				say(string.format("your shot at someone (%s, %.0f m) took nothing: health %s of %s, armour %.0f", t.state,
-					N.dist(t.handle), tostring(hp and hp - t.buffer), tostring(t.base_max), Rl.armour(t.handle)))
+				local _, by = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", t.handle, S.player, true, true)
+				lost["took nothing"] = (lost["took nothing"] or 0) + 1
+				say(string.format("your shot at someone (%s, %.0f m) took nothing: health %s of %s, armour %.0f, vest %s, "
+					.. "a hit to the game: %s", t.state, N.dist(t.handle), tostring(hp and hp - t.buffer), tostring(t.base_max),
+					Rl.armour(t.handle), if W.vested(t) then "yes" else "no", if by == true then "yes" else "no"))
 			end
 			open = nil
 		end
@@ -994,11 +1065,24 @@ local function finder(ctx)
 		seen.at += 1
 		local t = S.tracked[h]
 		if t == nil then
-			say("you shot at someone the mod doesn't watch: " .. why(h))
+			local reason = why(h)
+			lost[reason] = (lost[reason] or 0) + 1
+			say("you shot at someone the mod doesn't watch: " .. reason)
 		elseif open == nil then
 			open = { t = t, at = S.now }
 		end
 	end
+
+	local function listed(of: { [string]: number }): string
+		local out = {}
+		for name, n in of do
+			table.insert(out, n .. " " .. name)
+		end
+		table.sort(out)
+		return table.concat(out, ", ")
+	end
+
+	local names, at = {} :: { string }, 1 -- this round: who there is, and how far down it has got
 
 	local function status()
 		if S.real < seen.next then
@@ -1006,38 +1090,149 @@ local function finder(ctx)
 		end
 		local busy = S.weapon_cls == "gun" or seen.shots + seen.hits + seen.blows > 0
 		seen.next = S.real + (if busy then 20 else 60)
-		local bare, others = 0, {}
+		local bare, others = 0, 0
 		for _, t in S.tracked do
 			if t.buffer <= 0 then
 				bare += 1
 			end
 		end
-		for name, n in left do
-			table.insert(others, n .. " " .. name)
+		table.clear(left)
+		for _, h in names do
+			if S.tracked[h] == nil and N.exists(h) and N.dist(h) < 60 then
+				local reason = why(h)
+				left[reason] = (left[reason] or 0) + 1
+				others += 1
+				if others == 40 then
+					break
+				end
+			end
 		end
-		table.sort(others)
-		log(string.format("people: %d near you (%s), %d watched%s%s; %s%s, your last shots: %d, %d of them at someone, %d hits, %d blows",
-			Scan.nb_n, Scan.finder_text(), S.count, if bare > 0 then string.format(" (%d without hidden health)", bare) else "",
-			if #others > 0 then ", not watched: " .. table.concat(others, ", ") else "",
-			if S.in_vehicle then "in a car, " else "", S.weapon_cls, seen.shots, seen.at, seen.hits, seen.blows))
+		log(string.format("people: %d %s (%s%s), %d watched%s%s; %s%s, your last shots: %d, %d of them at someone, %d hits, %d blows%s",
+			#names, if Scan.all_on then "in the game" else "near you", Scan.finder_text(),
+			if Scan.more > 0 then string.format(", %d of them through others", Scan.more) else "", S.count,
+			if bare > 0 then string.format(" (%d without hidden health)", bare) else "",
+			if others > 0 then ", not watched: " .. listed(left) else "",
+			if S.in_vehicle then "in a car, " else "", S.weapon_cls, seen.shots, seen.at, seen.hits, seen.blows,
+			if next(lost) then "; without a reaction: " .. listed(lost) else ""))
 		seen.shots, seen.at, seen.hits, seen.blows = 0, 0, 0, 0
+		table.clear(lost)
 	end
 
 	---------------------------------------------------------------------------------------------
-	-- Everyone around you at once, so they all have their hidden health before the first shot (and bodies there count
-	-- as your kills). True when the list held everyone: then nobody else has to look.
+	-- Everyone around you, so they all have their hidden health before the first shot (and bodies there count as your
+	-- kills). It goes round and round: who is there, who of them is within reach, and then the new ones, nearest first.
 	---------------------------------------------------------------------------------------------
-	local function look(): boolean
-		if S.real < Scan.nb_next then
-			return Scan.nb_full == false
+	local near, away = {} :: { string }, {} :: { [string]: number } -- who is within reach this round, and how far off
+	local crowd = {} :: { string } -- the same of the last round, nearest first
+	local queue, q = {} :: { string }, 1 -- the new ones among them
+	local later, wipe = {} :: { [string]: number }, 60.0 -- far off or in a car: no need to look again before then
+	local riders, rides, r = {} :: { string }, {} :: { [string]: number }, 0 -- people in cars near you, and until when
+	local extra = {} :: { [string]: boolean } -- found through others since the last round
+	local met = {} :: { [string]: boolean } -- who had their turn in a round before
+	local asked = { n = 0, got = 0, off = 0.0 }
+
+	local function in_car(h: string): boolean
+		local ok, v = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false)
+		return ok and v == true
+	end
+
+	-- Everyone in the game, from VISE. (1.0 could do it as well, but it took a good part of a frame.)
+	local function everyone(): { string }?
+		if Scan.all_ok == nil then
+			local ok, info = pcall(ctx.version)
+			local major, minor = string.match(if ok and type(info) == "table" then tostring(info.version) else "", "(%d+)%.(%d+)")
+			local found, id = pcall(ctx.resolve, ALL)
+			Scan.all_ok = found and id ~= nil and (tonumber(major) or 0) * 1000 + (tonumber(minor) or 0) >= 1001
 		end
+		if not Scan.all_ok or S.real < Scan.all_next then
+			return nil
+		end
+		local ok, n = call(ALL, "i32->i32", 0)
+		local out, you = {} :: { string }, false
+		for i = 0, if ok and type(n) == "number" then math.min(n, 1000) - 1 else -1 do
+			local okh, h = call(ALL .. "_AT", "i32,i32->h", 0, i)
+			if okh and h == S.player then
+				you = true
+			elseif okh and valid(h) then
+				table.insert(out, h)
+			end
+		end
+		if you then
+			Scan.all_fails = 0
+			ctx.log_once("find_all", string.format("finding people: VISE lists everyone in the game (%d right now)", #out))
+			return out
+		end
+		-- You are one of them. A list without you is something else, or their names are different ones.
+		Scan.all_fails += 1
+		if Scan.all_fails >= 3 then
+			Scan.all_next = S.real + 60
+			ctx.log_once("find_not_all", string.format("finding people: VISE's list of everyone can't be used (%s people, "
+				.. "you aren't one of them); the game's list stays", tostring(n)))
+		end
+		return nil
+	end
+
+	-- who the game has around someone
+	local function list_of(h: string): { string }?
+		buffer.fill(Scan.nb, 0, 0)
+		return if call("PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", h, Scan.nb, -1) then Scan.nb_list() else nil
+	end
+
+	-- Somebody else's list: whoever wasn't asked yet, else whoever was asked longest ago, and the farthest first, as they
+	-- know people you don't. (Those within ten metres know the same ones as you.)
+	local function ask()
+		if S.real < asked.off then
+			return
+		end
+		local who, old = nil :: { [string]: any }?, math.huge
+		for i = #crowd, 1, -1 do
+			local t = S.tracked[crowd[i]]
+			if t ~= nil and (t.off or 0) >= 10 and (t.asked or -1) < old then
+				who, old = t, t.asked or -1
+			end
+		end
+		if who ~= nil then
+			who.asked = S.real
+			local list = if N.exists(who.handle) then list_of(who.handle) or {} else {}
+			asked.n += 1
+			if #list > 0 then
+				asked.got += 1
+				for _, o in list do
+					extra[o] = true
+					if not met[o] then
+						Scan.nb_next = math.min(Scan.nb_next, S.real + 0.1) -- a new face: the next round starts sooner
+					end
+				end
+			end
+		end
+		if asked.got == 0 and asked.n >= 40 then
+			asked.n, asked.off = 0, S.real + 120
+			ctx.log_once("find_no_more", "finding people: the people around you have no lists of their own here")
+		end
+	end
+
+	-- A new round: who is there? False: nobody, or nothing that makes sense.
+	local function start_round(): boolean
 		Scan.nb_next = S.real + 0.5
 		Scan.nb_full = nil
-		buffer.fill(Scan.nb, 0, 0)
-		if not call("PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", S.player, Scan.nb, -1) then
+		if S.real >= wipe then
+			wipe = S.real + 60
+			table.clear(later)
+			table.clear(met)
+		end
+		names, at, Scan.more = {}, 1, 0
+		local all = everyone()
+		Scan.all_on = all ~= nil
+		if all then
+			names, Scan.nb_full, Scan.nb_fails, Scan.nb_off = all, false, 0, false
+			return true
+		elseif memory == nil then
+			return false
+		end
+		local people = list_of(S.player)
+		if people == nil then
 			error("the game didn't answer")
 		end
-		local people = Scan.nb_list()
 		Scan.nb_n = #people
 		if #people > 0 and not Scan.nb_ok then
 			if not people_on(people) then
@@ -1053,39 +1248,164 @@ local function finder(ctx)
 		end
 		Scan.nb_fails, Scan.nb_off = 0, false
 		if #people == 0 then
-			table.clear(left)
 			return false -- nobody: the old finder looks too
 		end
-		Scan.nb_full = #people >= 32 -- more than it can hold: the same
+		Scan.nb_full = #people >= CUT
+		local on = {} :: { [string]: boolean }
 		for _, h in people do
-			local t = S.tracked[h]
-			if t then t.seen_t = S.now end -- still around: they keep their place and their hidden health
+			on[h] = true
+			table.insert(names, h)
 		end
+		table.clear(people)
+		for h in extra do
+			if not on[h] then
+				on[h] = true
+				table.insert(names, h)
+				if S.tracked[h] == nil then
+					ctx.log_once("find_more", "finding people: the people around you have lists too, and there are more on them")
+				end
+				Scan.more += 1
+			end
+		end
+		table.clear(extra)
+		for h in S.tracked do -- whoever is watched and still around needn't be on a list
+			if not on[h] then
+				table.insert(names, h)
+			end
+		end
+		return true
+	end
+
+	-- Who of them is within reach: sixty an update.
+	local function sort_out()
+		local now, from = S.now, at
+		local reach = if S.in_vehicle and S.weapon_cls ~= "gun" then 60 else REACH -- they go by fast
+		at = math.min(#names, from + 59) + 1
+		for i = from, at - 1 do
+			local h = names[i]
+			local t = S.tracked[h]
+			met[h] = true
+			if t ~= nil then
+				t.off = N.dist(h)
+				if t.off < reach * 1.3 then
+					away[h] = t.off * 0.8 - 2 -- they go before someone new a few steps nearer, or the two would swap all the time
+					table.insert(near, h)
+				end
+			elseif now >= (later[h] or 0) and now >= (S.reject[h] or 0) and not T.holds[h] and not T.cleanup[h]
+				and not S.corpse_set[h] and N.exists(h) then
+				local d = N.dist(h)
+				if d > reach then
+					later[h] = now + math.clamp((d - reach) / 30, 0.5, 5)
+				elseif in_car(h) then
+					later[h] = now + 2
+					if d < 50 then
+						if rides[h] == nil then
+							table.insert(riders, h)
+						end
+						rides[h] = now + 3
+					end
+				else
+					away[h] = d
+					table.insert(near, h)
+				end
+			end
+		end
+	end
+
+	-- The nearest have a place, as many as there are places.
+	local function settle()
+		table.sort(near, function(a: string, b: string): boolean
+			return away[a] < away[b]
+		end)
+		crowd, near = near, crowd
+		table.clear(near)
+		table.clear(away)
+		table.clear(queue)
+		q = 1
+		Scan.round_t = S.now
+		for i = 1, math.min(#crowd, K.MAX_TRACKED) do
+			local t = S.tracked[crowd[i]]
+			if t ~= nil then
+				t.seen_t = S.now
+			else
+				table.insert(queue, crowd[i])
+			end
+		end
+	end
+
+	-- the new ones, a few at a time, so a crowd causes no hitch
+	local function take()
 		local new = 0
-		for _, h in people do
-			if S.tracked[h] == nil and valid(h) and not T.holds[h] and not T.cleanup[h] and not S.corpse_set[h]
-				and S.now >= (S.reject[h] or 0) and N.exists(h) then
-				if new == 5 then
-					Scan.nb_next = S.real + 0.1 -- a few at a time, so a crowd causes no hitch
-					break
-				elseif S.count >= K.MAX_TRACKED and not T.make_room(true) then
-					break
+		while q <= #queue and new < 5 do
+			local h = queue[q]
+			q += 1
+			if S.tracked[h] == nil and N.exists(h) then
+				if S.count >= K.MAX_TRACKED and not T.make_room(Scan.round_t) then
+					q = #queue + 1 -- whoever is watched is nearer, or hurt
+					return
 				end
 				new += 1
 				T.track(h)
-			end
-		end
-		if cfg.log_hits and S.real >= seen.next - 0.6 then -- (the last look before the next line)
-			table.clear(left)
-			for _, h in people do
-				if S.tracked[h] == nil then
-					local r = why(h)
-					left[r] = (left[r] or 0) + 1
+				local t = S.tracked[h]
+				if t ~= nil then
+					t.off = N.dist(h)
 				end
 			end
 		end
-		table.clear(people)
+	end
+
+	-- People in cars near you are watched the moment they're out: a cop who gets out is often shot right away.
+	local function look_out()
+		for _ = 1, math.min(3, #riders) do
+			r = r % #riders + 1
+			local h = riders[r]
+			local gone = S.now > rides[h] or not N.exists(h)
+			if gone or not in_car(h) then
+				T.remove_at(riders, r)
+				rides[h] = nil
+				if not gone then
+					later[h], S.reject[h] = nil, nil
+					T.track(h, true)
+				end
+				if #riders == 0 then
+					break
+				end
+			end
+		end
+	end
+
+	-- one step of the round; true when the last one held everyone: then nobody else has to look
+	local function look(): boolean
+		if q <= #queue then
+			take()
+		elseif at <= #names or (S.real >= Scan.nb_next and start_round()) then
+			sort_out()
+			if at > #names then
+				settle()
+				take()
+			end
+		elseif Scan.nb_full then
+			ask()
+		end
+		look_out()
 		return Scan.nb_full == false
+	end
+
+	-- Someone 35 metres off or more who only walks about is looked at every fourth update instead of every other one, as
+	-- long as you don't shoot. Without a gun in your hand that goes for everyone out of your reach. So twice as many
+	-- people cost hardly more.
+	local due, half = T.due, 0
+	function T.due(h: string, t: { [string]: any }, slot: number): boolean
+		if t.slot == slot and S.now - S.shot_t > 2 and (t.off or 0) > (if S.weapon_cls == "gun" or S.now - S.shot_t < 10 then 35 else 12) then
+			if t.half == nil then
+				half = 1 - half
+				t.half = half
+			end
+			if S.wtick % 4 // 2 ~= t.half then
+				slot = -1
+			end
+		end
+		return due(h, t, slot)
 	end
 
 	function Scan.nearby(): boolean
@@ -1093,7 +1413,7 @@ local function finder(ctx)
 			trace()
 		end
 		local all = false
-		if cfg.nearby_on and memory ~= nil and not (S.in_vehicle and S.weapon_cls ~= "gun" and not (cfg.car_on and cfg.car_scan)) then
+		if cfg.nearby_on and (memory ~= nil or Scan.all_ok ~= false) and not (S.in_vehicle and S.weapon_cls ~= "gun" and not (cfg.car_on and cfg.car_scan)) then
 			local ok, res = pcall(look)
 			if ok then
 				all = res
@@ -1138,8 +1458,124 @@ local function finder(ctx)
 
 	-- for the menu
 	function Scan.finder_text(): string
-		return if not cfg.nearby_on then "off" elseif Scan.nb_off or memory == nil then "old finder"
+		return if not cfg.nearby_on then "off" elseif Scan.all_on then "everyone" elseif Scan.nb_off or memory == nil then "old finder"
 			elseif Scan.nb_ok then "game list" else "testing"
+	end
+end
+
+-------------------------------------------------------------------------------------------------
+-- Whose health is it? (v7.7.0) Hidden health only works as long as nobody else sets somebody's health. The game does it
+-- now and then, and so do other mods. Up to v7.6.4 the mod left such a person alone for a few seconds each time, and for
+-- as long as you kept shooting them: no reaction to anything. Now it finds out what happened, and goes on.
+-------------------------------------------------------------------------------------------------
+local function owners(ctx)
+	local cfg, S, N, T, C, Scan = ctx.cfg, ctx.S, ctx.N, ctx.T, ctx.C, ctx.Scan
+	local call, log = ctx.call, ctx.log
+
+	-- the numbers, for vise.log
+	function T.say_odd(t: { [string]: any }, what: string, hp: number?, mx: number?, so: string)
+		T.odd += 1
+		if T.odd <= (if cfg.log_hits then 16 else 1) then
+			log(string.format("%s: %s of %s, it was %s of %s (hidden %d, %s). %s", what, tostring(hp), tostring(mx),
+				tostring(t.last_hp), tostring(t.owned_max), t.buffer, t.state, so))
+		end
+	end
+
+	-- Did somebody hurt them? The game keeps a record, and the mod clears it after every hit it reads. One of yours only
+	-- counts right after you shot or hit someone. It can miss one, so somebody under your crosshair counts as well.
+	local function struck(h: string): boolean
+		if S.player == nil then
+			return false
+		end
+		local ok, by = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h, S.player, true, true)
+		if ok and by == true then
+			return S.in_vehicle or S.now - math.max(S.shot_t, S.melee_t) < 1.5
+		end
+		return (S.now - S.shot_t < 0.4 and Scan.on_h == h and S.now - Scan.on_t < 0.5)
+			or N.flag("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", h) or N.flag("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_VEHICLE", h)
+	end
+
+	local function yes(b: boolean): string
+		return if b then "yes" else "no"
+	end
+
+	-- Somebody else decides about their health. Ours comes off, and they're watched on with what they have now, from the
+	-- start. The hidden health goes back on when that has settled; the second time it stays off: no tug-of-war.
+	function T.again(t: { [string]: any })
+		local h = t.handle
+		T.forget(t, true, "again")
+		if S.tracked[h] == nil and not T.holds[h] and not T.cleanup[h] then
+			T.tries[h] = (T.tries[h] or 0) + 1
+			S.reject[h] = nil
+			T.later = h
+			T.track(h)
+			T.later = nil
+		end
+	end
+
+	-- Their health isn't what the mod left. True: go on with this update, a drop in it is a hit.
+	function T.keep(t: { [string]: any }, hp: number, mx: number, reading: boolean?): boolean
+		local h = t.handle
+		if not reading then
+			return hp == t.struck -- that's the hit being read right now
+		elseif hp <= 0 then
+			T.forget(t, true, "external")
+			return false
+		end
+		local by = mx - t.owned_max
+		local own = t.base_max + by
+		if N.near(mx, t.owned_max) then
+			-- The maximum is ours, but their health is down to next to nothing. Did a hit do that? (The game sometimes
+			-- leaves 10 at one of your shots.) Then it counts as one of its critical hits. All of their own health and
+			-- no more is no wound: somebody set it.
+			if hp < 0.9 * t.base_max and hp < t.last_hp and struck(h) then
+				local _, down = call("PED::_IS_INCAPACITATED", "h,b,b->b", h, true, true)
+				T.say_odd(t, "one hit took nearly everything", hp, mx, string.format("The game says: disabled %s/%s, down %s, "
+					.. "out cold %s, bone 0x%08X", yes(N.flag("PED::IS_PED_INCAPACITATED", h)), yes(down == true),
+					yes(N.flag("PED::_IN_DOWNED_MOTION_STATE", h)), yes(N.flag("PED::WAS_PED_KNOCKED_OUT", h)),
+					N.last_bone(h) or 0))
+				t.struck = hp
+				return true
+			end
+		elseif (t.buffer == 0 and t.extra == 0) or (own >= 50 and own <= 1000 and hp > t.buffer - own) then
+			-- Nothing of ours on them, or ours is still on and their own part is a different one now: that's just their
+			-- new maximum. (The game gives some people 50 more after a while.)
+			local from = if by > 0 and hp > t.last_hp then t.last_hp + by else math.min(t.last_hp, mx)
+			local hit = hp < from and struck(h)
+			if t.buffer > 0 or t.extra > 0 then
+				T.say_odd(t, "someone has a new maximum", hp, mx, "Taken over")
+			end
+			t.base_max, t.owned_max = if t.buffer == 0 and t.extra == 0 then mx else own, mx
+			t.last_hp = if hit then from else hp
+			return true
+		else
+			-- Everything times two, or times anything: a mod that makes people tougher counted our part too.
+			local n = math.floor(mx / t.owned_max * 20 + 0.5)
+			if t.buffer >= 1000 and n > 20 and n <= 400 and math.abs(mx - t.owned_max * n / 20) <= math.max(3, mx * 0.0001) then
+				local k = n / 20
+				local real = if hp > t.owned_max then (hp / k - t.buffer) * k else hp - t.buffer
+				local top = math.floor(T.real_max(t) * k + 0.5)
+				N.set_max_health(h, top, mx)
+				N.set_health(h, math.clamp(math.floor(real + 0.5), 1, top))
+			end
+		end
+		T.again(t)
+		return false
+	end
+
+	-- Whoever you aim at is watched, someone left alone for a moment too.
+	function T.unhold(h: string): boolean
+		local hold = T.holds[h]
+		if not hold or not hold.external or S.real - hold.at < 0.3 or C.blocked(h, true) then
+			return false
+		end
+		local i = table.find(T.hold_list, h)
+		if i then
+			T.remove_at(T.hold_list, i)
+		end
+		T.holds[h] = nil
+		T.tries[h] = (T.tries[h] or 0) + 1
+		return true
 	end
 end
 
@@ -2101,14 +2537,1001 @@ local function undead(ctx)
 	end
 end
 
+-------------------------------------------------------------------------------------------------
+-- The game's own disabled state (v7.7.0): badly hurt, on the ground and out of the fight, in the game's own animations.
+-- To the game someone is disabled when their health comes down to a third of its maximum. Its critical hits do that in
+-- one go, and the mod blocks those (Block criticals); with the hidden health on top nobody ever came down there. They
+-- only lay limp in the mod's own way. So for some of the badly hurt the hidden health comes off, and the game is asked
+-- to put them there. With a vest it's most of them. Does the game not take it, the mod's own way goes on as before.
+-------------------------------------------------------------------------------------------------
+local function disabled(ctx)
+	local cfg, S, K, C, N, T = ctx.cfg, ctx.S, ctx.K, ctx.C, ctx.N, ctx.T
+	local W, B, F, U, Fx, Rl = ctx.W, ctx.B, ctx.F, ctx.U, ctx.Fx, ctx.Rl
+	local call, log, note = ctx.call, ctx.log, ctx.note
+	local rand, chance, rand_range, pick = ctx.rand, ctx.chance, ctx.rand_range, ctx.pick
+	local down, dying, ko = W.start_downed, W.start_dying, W.start_ko
+	local Vd = { took = 0, miss = 0, off = false, said = 0, part_ok = false, part_next = 0, sane = nil :: boolean?, sane_next = 0,
+		hit = nil :: any, hit_h = "", hit_t = -9 }
+	T.Vd = Vd
+
+	local DOWN = { downed = true, ko = true, fade = true, car = true }
+	local ANYONE = { crit = true, leg_fatal = true, bleed = true, wounds = true, leg = true, drop = true } -- who can get there at all
+	local VEST = { spine = true } -- and with a vest the paralysed, too
+	local TIMES = { spine = "spine", crit = "crit", leg_fatal = "leg_live", bleed = "leg_live" }
+
+	---------------------------------------------------------------------------------------------
+	-- What the game says
+	---------------------------------------------------------------------------------------------
+	local function mark(h: string): boolean
+		return N.flag("PED::IS_PED_INCAPACITATED", h)
+	end
+
+	-- the state itself: its task runs, or they move in it
+	local function answers(h: string): (boolean, boolean)
+		local ok, task = call("PED::_IS_INCAPACITATED", "h,b,b->b", h, false, false)
+		return ok and task == true, N.flag("PED::_IN_DOWNED_MOTION_STATE", h)
+	end
+
+	-- Is someone disabled by the game itself? (Out cold is something else.) You're on your feet, so if the game says
+	-- it of you as well, its answer means nothing: nobody may be left alone because of that.
+	function T.disabled(h: string): boolean
+		if not mark(h) then
+			return false
+		end
+		if Vd.sane ~= true and S.now >= Vd.sane_next then
+			Vd.sane_next = S.now + 10
+			local p = S.player
+			if p == nil then
+				return false
+			end
+			local task, motion = answers(p)
+			Vd.sane = not (mark(p) and (task or motion))
+		end
+		if Vd.sane ~= true then
+			return false
+		end
+		local task, motion = answers(h)
+		return (task or motion) and not N.flag("PED::WAS_PED_KNOCKED_OUT", h)
+	end
+
+	-- To the game a disabled person may count as dying. They're alive as long as they have health.
+	local is_dead = N.is_dead
+	function N.is_dead(h: string): boolean
+		if not is_dead(h) then
+			return false
+		end
+		local hp = N.health(h)
+		if hp == nil or hp <= 0 then
+			return true
+		end
+		local t = S.tracked[h]
+		return not (if t ~= nil and t.gd ~= nil then true else T.disabled(h))
+	end
+
+	-- Do they wear a vest (one that's shot to pieces, too)? The game keeps armour for each part of the body and says -1
+	-- where there is none. That's only trusted once it has said so of someone.
+	local function torso(h: string): number
+		local ok, part = call("PED::_GET_PED_ARMOUR_ON_BODY_PART", "h,i32->f32", h, 1)
+		if ok and type(part) == "number" then
+			Vd.part_ok = Vd.part_ok or part < 0
+			return part
+		end
+		return -1
+	end
+	function W.vested(t: { [string]: any }): boolean
+		if t.vested == nil then
+			local worn = (t.vest or 0) > 0 or Rl.armour(t.handle) > 0
+			if not worn and torso(t.handle) >= 0 then
+				if not Vd.part_ok and S.now >= Vd.part_next then
+					Vd.part_next = S.now + 5
+					local n = 0
+					for h in S.tracked do -- does anyone here have none?
+						n += 1
+						if torso(h) < 0 or n >= 10 then
+							break
+						end
+					end
+				end
+				worn = Vd.part_ok
+			end
+			t.vested = worn
+		end
+		return t.vested
+	end
+
+	---------------------------------------------------------------------------------------------
+	-- In
+	---------------------------------------------------------------------------------------------
+	-- how: "test" from the menu, "own" when the game has put them there already
+	local function fits(t: { [string]: any }, how: string?): boolean
+		local h = t.handle
+		if S.tracked[h] ~= t or t.gd ~= nil or C.blocked(h) or (Vd.off and how == nil) or DOWN[t.state] or t.mount
+			or t.fall_air or t.carried or t.nl_real ~= nil or S.now - (S.revived[h] or -9) < 1 then
+			return false
+		elseif N.getting_up(h) and S.now - S.shot_t > 0.3 then
+			return false -- (only a bullet stops them on the way up)
+		elseif F.held(t) or F.paired(t) or F.game_out(t) or N.flag("ENTITY::IS_ENTITY_IN_WATER", h)
+			or N.flag("ENTITY::IS_ENTITY_ATTACHED", h) then
+			return false
+		end
+		local ok, inside = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false)
+		return ok and inside ~= true
+	end
+
+	local function line(t: { [string]: any }): number
+		return math.floor(t.base_max / 3)
+	end
+
+	-- A rifle's bullet takes all they have in there, and the next one of the burst is on its way. Then they fall first,
+	-- with the hidden health on, and the game gets them when no more bullets come.
+	local scale = ctx.H.scale
+	function ctx.H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): number
+		Vd.hit, Vd.hit_h, Vd.hit_t = hit, t.handle, S.now
+		return scale(t, hit, hp)
+	end
+	local function heavy(t: { [string]: any }): boolean
+		local hit = Vd.hit
+		return hit ~= nil and Vd.hit_h == t.handle and Vd.hit_t == S.now and hit.cls == "gun" and hit.raw >= line(t) * 0.75
+	end
+	local function limp(t: { [string]: any })
+		t.gd.limp_next = S.now + 0.3
+		N.ragdoll(t.handle, K.RELAX, 500, 700)
+	end
+
+	local function force(t: { [string]: any }, again: boolean)
+		local g, h = t.gd, t.handle
+		local hp = N.health(h) or 0
+		g.was = g.was or hp
+		if again then
+			-- the other way there: what's left over that line, as damage
+			g.tries += 1
+			if g.tasks then
+				call("TASK::CLEAR_PED_TASKS", "h,b,b->", h, false, false)
+			end
+			call("PED::APPLY_DAMAGE_TO_PED", "h,i32,i32,h,b,u32->", h, math.max(1, hp - line(t) + 1), 0, S.player or NOBODY, false, 0)
+		end
+		local was = N.health(h) or 0
+		call("PED::_FORCE_AI_INCAPACITATION", "h->b", h)
+		call("PED::_SET_DOWNED_DURATION", "h,f32->", h, if t.fatal then -1 else t.end_t - S.now + 1)
+		g.bleed = if t.fatal then t.end_t - g.t0 else 1000
+		call("PED::_SET_PED_BLEEDOUT_TIME", "h,f32->", h, g.bleed)
+		hp = N.health(h) or 0
+		if hp > 0 then
+			if hp < was then
+				g.line = hp
+			end
+			t.last_hp = hp
+		end
+		g.asked = S.now
+	end
+
+	-- Out of it again: the mod's own way, and the hidden health goes back on.
+	local function leave(t: { [string]: any })
+		local g, h = t.gd, t.handle
+		t.gd = nil
+		if mark(h) or (g.took and g.gone == nil) then -- (still in it)
+			call("PED::REVIVE_INJURED_PED", "h->", h)
+		end
+		call("PED::_SET_PED_BLEEDOUT_TIME", "h,f32->", h, 1000)
+		t.near = false
+		if cfg.guard_on then
+			T.flag_on(t, "crit")
+		end
+		T.clothe(t)
+	end
+
+	-- The hidden health comes off. False: it doesn't; nil: they were let go of on the way.
+	local function bare(t: { [string]: any }): boolean?
+		W.set_real(t, 0.5)
+		if t.buffer > 0 or t.extra > 0 then
+			T.strip(t)
+			if S.tracked[t.handle] ~= t then
+				return nil
+			end
+		end
+		t.bare, t.low, t.freed = nil, nil, nil
+		return t.buffer <= 0
+	end
+
+	-- from here on they're the game's
+	local function go(t: { [string]: any })
+		local g, h, now = t.gd, t.handle, S.now
+		g.t0, g.next, g.until_t, g.tries, g.took, g.wait = now, now + 0.08, now + 0.8, 1, false, nil
+		call("PED::_UNBLOCK_PED_GETUP", "h->", h)
+		T.flags_off(t)
+		if t.walk_override then
+			N.injured_walk(h, false, 0.0) -- it was only pretended
+		end
+		if t.rate_override then
+			N.move_rate(h, 1.0)
+		end
+		if t.clocked then
+			call("PED::_SET_PED_BLEEDOUT_TIME", "h,f32->", h, 0) -- not their first time: the game counts from the start again
+		end
+		t.clocked = true
+		call("PED::SET_PED_DIES_WHEN_INJURED", "h,b->", h, false)
+		call("PED::SET_PED_CAN_BE_INCAPACITATED", "h,b->", h, true)
+		force(t, false)
+	end
+
+	-- False: not now, and nothing has changed. (True as well when they were let go of on the way.)
+	local function start(t: { [string]: any }, kind: string, bone: number?, lethal: boolean, fatal_in: boolean?,
+		dur_in: number?, how: string?): boolean
+		if not fits(t, how) then
+			return false
+		end
+		local h, now, g = t.handle, S.now, { kind = kind, lethal = lethal, how = how, tasks = t.took_control }
+		local wait = how == nil and heavy(t)
+		-- with a vest a light one counts as a bad one
+		local vest = W.vested(t)
+		g.vest = vest
+		local as = if vest and (kind == "leg" or VEST[kind]) then "crit" else kind
+		local times = TIMES[as] or "leg_down"
+		local dur = dur_in or rand_range(cfg[times .. "_min_s"], cfg[times .. "_max_s"])
+		local fatal = if fatal_in ~= nil then fatal_in elseif as == "crit" then chance(cfg.crit_fatal)
+			elseif times == "leg_live" then true else lethal or rand() >= cfg.recover_chance
+
+		-- nothing of the mod's holds them any more
+		Fx.stop(t)
+		if t.clasp then W.unclasp(t) end
+		if t.rag_lock then F.unlock(t) end
+		if t.silenced then W.unsilence(t) end
+		if t.drunk then
+			t.drunk = false
+			N.drunk(h, false, 0)
+		end
+		if t.took_control then
+			t.took_control = false
+			call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, false)
+			call("PED::SET_PED_KEEP_TASK", "h,b->", h, false)
+		end
+		if wait then
+			W.set_real(t, 0.5)
+		else
+			local off = bare(t)
+			if not off then
+				return off == nil -- (it doesn't come off: the mod's own way)
+			end
+		end
+
+		t.state, t.kind, t.after, t.phase = "downed", "disabled", "", ""
+		t.fatal, t.live, t.crawl, t.fall_stay = fatal, not fatal, false, false
+		t.mult = rand_range(0.8, 1.2)
+		t.wound_tag = bone or t.wound_tag
+		t.end_t = now + math.max(15, dur * t.mult)
+		t.next_sound = now + rand_range(4, 8)
+		t.grace_until = now + 0.6
+		t.gd = g
+		if wait then
+			g.t0, g.hit_t, g.wait, g.next, g.took = now, now, now + 1.8, 0, false
+			limp(t)
+			local max_h, max_up = ctx.P.caps(false)
+			ctx.P.queue(h, 0, 0, 0, max_h, max_up, K.DEATH_CLAMP_S)
+		else
+			go(t)
+		end
+		W.bloody_hands(t)
+		N.voice(t, "scream", 0.4)
+		local st = S.stats
+		if kind == "leg" or kind == "leg_fatal" then
+			st.legs += 1
+		elseif kind == "crit" then
+			st.crits += 1
+		else
+			st.down += 1
+		end
+		S.last_event = K.DOWNED_NAMES.disabled .. (if fatal then "" else " (will live)")
+		if cfg.log_hits then
+			log(string.format("disabled: %s%s, %s for %.0f s", K.DOWNED_NAMES[kind] or kind, if vest then " (vest)" else "",
+				if fatal then "dying" else "down", t.end_t - now))
+		end
+		return true
+	end
+
+	---------------------------------------------------------------------------------------------
+	-- There
+	---------------------------------------------------------------------------------------------
+	local function yes(b: boolean): string
+		return if b then "yes" else "no"
+	end
+
+	-- the first few always go in the log: only the game can tell if it works
+	local function report(t: { [string]: any }, what: string, task: boolean, motion: boolean, marked: boolean)
+		Vd.said += 1
+		if Vd.said > (if cfg.log_hits then 40 else 3) then
+			return
+		end
+		local g, h = t.gd, t.handle
+		local _, hips = F.lying(h)
+		log(string.format("the game's disabled state (%s): %s after %.2f s, try %d. Health %s, now %s of %s. "
+			.. "Task %s, motion %s, mark %s, dead or dying %s, limp %s, hips %.2f m up", K.DOWNED_NAMES[g.kind] or g.kind, what,
+			S.now - g.t0, g.tries, tostring(g.was), tostring(N.health(h)), tostring(t.owned_max), yes(task), yes(motion),
+			yes(marked), yes(is_dead(h)), yes(N.is_ragdoll(h)), hips))
+	end
+
+	local function taken(t: { [string]: any })
+		local g, h = t.gd, t.handle
+		g.took = true
+		Vd.took += 1
+		Vd.off = false
+		if cfg.downed_drop_gun then
+			call("WEAPON::MAKE_PED_DROP_WEAPON", "h,b,i32,b,b->h", h, false, 0, false, false)
+		end
+		if g.how == "test" then
+			note("The game took it: disabled")
+		end
+	end
+
+	-- down in the mod's own way, with the time they had left
+	local function own(t: { [string]: any })
+		local g = t.gd
+		leave(t)
+		if S.tracked[t.handle] == t then
+			down(t, g.kind, t.wound_tag, g.lethal, t.fatal, math.max(5, t.end_t - S.now))
+		end
+	end
+
+	-- limp until no more bullets come (two seconds at most), then it's the game's turn
+	local function waits(t: { [string]: any })
+		local g, h, now = t.gd, t.handle, S.now
+		local Scan = ctx.Scan
+		if now >= g.limp_next then
+			limp(t)
+		end
+		if now < g.wait and (now - g.hit_t < 0.4 or (now - S.shot_t < 0.25 and Scan.on_h == h and now - Scan.on_t < 0.25)) then
+			return
+		end
+		local off = bare(t)
+		if off then
+			go(t)
+		elseif off == false then
+			own(t)
+		end
+	end
+
+	-- the game won't
+	local function missed(t: { [string]: any })
+		local g = t.gd
+		if g.how == "test" then
+			note("The game didn't take it: the mod's own way")
+		else
+			Vd.miss += 1
+			if Vd.took == 0 and Vd.miss >= 3 and not Vd.off then
+				Vd.off = true
+				log("the game's disabled state: not possible here, so everyone goes down in the mod's own way")
+			end
+		end
+		own(t)
+	end
+
+	-- the state is over, and they live: back on their feet, or something of the game's has moved them on
+	local function ended(t: { [string]: any })
+		local g, fatal, lying, left = t.gd, t.fatal, T.on_ground(t), math.max(4, t.end_t - S.now)
+		leave(t)
+		if S.tracked[t.handle] ~= t then
+			return
+		elseif not fatal then
+			W.recover(t, "disabled: got back up")
+		elseif lying then
+			down(t, g.kind, t.wound_tag, true, true, left)
+		else
+			dying(t, t.wound_tag, "stagger", S.now + math.min(left, 12))
+		end
+	end
+
+	-- their time is up
+	local function finish(t: { [string]: any })
+		local g, h, now = t.gd, t.handle, S.now
+		if t.fatal then
+			if now >= t.end_t + 2.5 then -- (the game's own clock should have ended it by now)
+				S.stats.bled += 1
+				W.collapse(t, 0, "disabled: died", nil, nil, true)
+			end
+			return
+		end
+		g.up = (g.up or 0) + 1
+		if g.up > 3 then
+			T.forget(t, true, "idle") -- they don't come round: the game's from here on
+			S.reject[h] = now + 30
+			return
+		end
+		local to = math.floor(t.owned_max * 0.45)
+		if (N.health(h) or to) < to then
+			N.set_health(h, to)
+		end
+		if g.up > 1 then
+			call("PED::_REVIVE_DYING_PED", "h->", h)
+		end
+		call("PED::REVIVE_INJURED_PED", "h->", h)
+		if g.up > 1 then
+			call("PED::_RESET_PED_INJURY_STATE", "h->", h)
+		end
+		t.last_hp = N.health(h) or t.last_hp
+		t.end_t = now + 2
+	end
+
+	local function tick(t: { [string]: any })
+		local g, h, now = t.gd, t.handle, S.now
+		if now < g.next then
+			return
+		elseif g.wait then
+			return waits(t)
+		end
+		g.next = now + (if g.took then 0.25 else 0.08)
+		local task, motion = answers(h)
+		local marked = (not g.took or not (task or motion)) and mark(h)
+		local on = task or motion
+		if not on and marked then
+			local flat, hips = F.lying(h)
+			on = flat or (hips > 0 and hips < 0.75)
+		end
+		if not g.took then
+			if on then
+				taken(t)
+				report(t, "it took", task, motion, marked)
+			elseif N.is_ragdoll(h) and now < g.t0 + 3 then
+				g.fell = true -- the bullet has knocked them over
+			elseif g.fell or (g.tries < 2 and now >= g.t0 + 0.3) then
+				g.fell, g.until_t = nil, math.max(g.until_t, now + 0.5)
+				force(t, true)
+			elseif now >= g.until_t + (if marked then 1.2 else 0) then -- (marked: it's on its way)
+				report(t, "it didn't take", task, motion, marked)
+				missed(t)
+			end
+			return
+		end
+
+		if not on then
+			local busy = N.is_ragdoll(h) or N.getting_up(h)
+			if N.flag("ENTITY::IS_ENTITY_ATTACHED", h) then
+				t.end_t = math.max(t.end_t, now + 2) -- someone carries them
+				g.gone, g.limp = nil, nil
+			elseif busy and now - (g.limp or now) < 6 then
+				g.gone, g.limp = nil, g.limp or now -- a bullet threw them about, or they're on the way up: wait for the end of it
+			else
+				g.gone, g.limp = g.gone or now, nil
+				if busy or now - g.gone >= (if g.up then 0 elseif marked then 1.5 else 0.6) then
+					report(t, "it's over", task, motion, marked)
+					ended(t)
+				end
+			end
+			return
+		end
+		g.gone, g.limp = nil, nil
+		if now >= t.end_t then
+			finish(t)
+			return
+		end
+		-- every wound takes time off
+		local bleed = if t.fatal then t.end_t - g.t0 else 1000
+		if g.up == nil and math.abs(bleed - g.bleed) > 1 then
+			g.bleed = bleed
+			call("PED::_SET_PED_BLEEDOUT_TIME", "h,f32->", h, bleed)
+		end
+		-- crawling or limping away they leave a trail
+		if cfg.bleed_on and cfg.bleed_trails and t.bleed_fast + t.bleed_slow > 0 and now >= t.next_trail then
+			t.next_trail = now + rand_range(0.8, 1.6)
+			if N.speed(h) > 0.2 then
+				B.trail_drop(t)
+			end
+		end
+		-- the game has them moan and call out; now and then one more
+		if cfg.downed_sounds and now >= t.next_sound then
+			t.next_sound = now + cfg.sound_gap_s * rand_range(1.6, 3.0)
+			if not N.flag("AUDIO::IS_ANY_SPEECH_PLAYING", h) then
+				N.sound(h, pick({ { "moan", 1.0 }, { "plead", 0.8 }, { "scream", 0.3 } }, "moan"))
+			end
+		end
+	end
+
+	---------------------------------------------------------------------------------------------
+	-- Who gets there
+	---------------------------------------------------------------------------------------------
+	local function wants(t: { [string]: any }, anyone: boolean): boolean
+		local p = cfg.game_down
+		if p <= 0 or T.own_t == S.now or S.tracked[t.handle] ~= t then
+			return false
+		elseif W.vested(t) then
+			p = 1 - (1 - p) ^ 3
+		elseif not anyone then
+			return false
+		end
+		return chance(p)
+	end
+
+	local headed = nil -- shot in the head right now, and it's the game's state for them
+
+	-- did the mod's own way have to give in first?
+	local function out(t: { [string]: any }): boolean
+		if t.gd ~= nil then
+			leave(t)
+		end
+		return S.tracked[t.handle] == t
+	end
+
+	function W.start_downed(t: { [string]: any }, kind: string, bone: number?, lethal: boolean, fatal_in: boolean?,
+		dur_in: number?)
+		if t.gd == nil and (ANYONE[kind] or VEST[kind]) and (headed == t or wants(t, ANYONE[kind] == true))
+			and start(t, kind, bone, lethal, fatal_in, dur_in) then
+			return
+		end
+		if out(t) then
+			down(t, kind, bone, lethal, fatal_in, dur_in)
+		end
+	end
+
+	-- with a vest they're disabled rather than dying on their feet or passing out
+	function W.start_dying(t: { [string]: any }, bone: number?, style: string?, end_in: number?)
+		if t.gd == nil and style == nil and S.weapon_cls == "gun" and S.now - S.shot_t < 1.5 and wants(t, false)
+			and start(t, "crit", bone, true, true) then
+			return
+		end
+		if out(t) then
+			dying(t, bone, style, end_in)
+		end
+	end
+
+	function W.start_ko(t: { [string]: any }, cause: string, why: string, dies: boolean?)
+		if t.gd == nil and cause == "wounds" and wants(t, false) and start(t, "wounds", t.wound_tag, false, dies == true,
+			if dies then rand_range(cfg.crit_min_s, cfg.crit_max_s) else rand_range(15, 35)) then
+			return
+		end
+		if out(t) then
+			ko(t, cause, why, dies)
+		end
+	end
+
+	-- A headshot they live through. With a vest that's the game's state as often as the setting says; everyone else, and
+	-- the rest of them, as before: up again with a hand on the head, dazed, seizing or lying there.
+	local survivor = W.head_survivor
+	function W.head_survivor(t: { [string]: any }, bone: number?, revived: boolean?, lying: boolean?)
+		local p = cfg.game_down
+		if p > 0 and not revived and not lying and t.gd == nil and T.own_t ~= S.now and W.vested(t) and chance(p) then
+			headed = t
+		end
+		survivor(t, bone, revived, lying)
+		headed = nil
+	end
+	for _, name in { "start_fade", "start_head", "start_daze", "start_ko" } do
+		local own = W[name]
+		W[name] = function(t: { [string]: any }, ...)
+			if headed == t then
+				headed = nil
+				if start(t, "crit", t.wound_tag, true, W.head_fatal(t), rand_range(cfg.head_min_s, cfg.head_max_s) * 2.5) then
+					S.last_event = "shot in the head: disabled"
+					return
+				end
+			end
+			own(t, ...)
+		end
+	end
+
+	local shot = U.shot
+	function U.shot(t: { [string]: any }, hit: { [string]: any }, lethal: boolean)
+		if hit.cls == "gun" and cfg.game_down > 0 then
+			if W.vested(t) then
+				hit.heart, t.heart_t = false, -1 -- it doesn't go through the heart
+			end
+			-- a critical hit that came through: the game has done it already
+			if hit.crit and T.disabled(t.handle) and start(t, "crit", hit.bone, true, nil, nil, "own") then
+				return
+			end
+			-- on the ground from the shot before: with a vest this one disables them rather than kills them
+			if hit.down and lethal and not hit.takedown and hit.zone ~= "head" and hit.zone ~= "neck" and wants(t, false)
+				and start(t, "crit", hit.bone, true) then
+				return
+			end
+		end
+		shot(t, hit, lethal)
+	end
+
+	---------------------------------------------------------------------------------------------
+	-- While they're in it
+	---------------------------------------------------------------------------------------------
+	local downed_tick, downed_hit = U.TICK.downed, U.HIT.downed
+	U.TICK.downed = function(t: { [string]: any })
+		if t.gd ~= nil then
+			tick(t)
+		else
+			downed_tick(t)
+		end
+	end
+	U.HIT.downed = function(t: { [string]: any }, hit: { [string]: any }, hp: number)
+		local g = t.gd
+		if g ~= nil then
+			hit.spine = false -- (paralysed is the mod's own way)
+			if g.vest and hit.cls == "gun" and not hit.takedown and hit.zone ~= "head" and hit.zone ~= "neck"
+				and (g.wait or S.now < g.t0 + 1) then
+				B.on_hit(t, hit) -- what's left of the vest takes the rest of a burst
+				t.end_t -= 1
+				return
+			end
+		end
+		downed_hit(t, hit, hp)
+	end
+
+	-- Without the hidden health the rest of a burst would kill them before they're down. For a moment nothing takes them
+	-- below that line; after that everything counts.
+	local ped = U.ped
+	function U.ped(t: { [string]: any })
+		local g = t.gd
+		if g ~= nil and t.state ~= "downed" then
+			leave(t) -- something else of the mod's has taken over
+			g = nil
+		end
+		if g ~= nil and g.wait then
+			if g.vest and T.real(t) < 0.4 * T.real_max(t) then
+				W.set_real(t, 0.5)
+			end
+			local before = t.last_hp
+			ped(t)
+			if t.gd == g and t.last_hp < before then
+				g.hit_t = S.now
+			end
+			return
+		elseif g == nil or S.now > g.t0 + 1.2 then
+			return ped(t)
+		end
+		local h, to = t.handle, g.line or line(t)
+		local hp = N.health(h)
+		if hp ~= nil and hp > 0 and hp < t.last_hp and (N.near(hp, to)
+			or (g.line == nil and S.now - g.asked < 0.3 and hp >= 0.1 * t.base_max)) then
+			g.line, to = hp, hp
+			t.last_hp = hp -- what it takes to get them there isn't a hit
+			call("ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY", "h->", h)
+		end
+		ped(t)
+		if S.tracked[h] == t and t.gd == g then
+			hp = N.health(h)
+			if hp ~= nil and hp > 0 and hp < to - 3 then
+				N.set_health(h, to)
+				t.last_hp = N.health(h) or to
+			end
+		end
+	end
+
+	-- no jerk of the hands to the head: it's the game that moves them
+	local reflex = ctx.Rx.maybe
+	function ctx.Rx.maybe(t: { [string]: any }, dead: boolean, sure: boolean?)
+		if t.gd == nil then
+			reflex(t, dead, sure)
+		end
+	end
+
+	-- the switches for a fight, and the block on critical hits, stay off
+	local rules, flag_on = F.rules, T.flag_on
+	function F.rules(t: { [string]: any })
+		if t.gd ~= nil then
+			t.rule_next = S.now + 1
+		else
+			rules(t)
+		end
+	end
+	function T.flag_on(t: { [string]: any }, name: string)
+		if t.gd == nil then
+			flag_on(t, name)
+		end
+	end
+
+	-- nobody looks after them any more: the game finishes what it began
+	local forget = T.forget
+	function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
+		local g, h = t.gd, t.handle
+		if g == nil or S.tracked[h] ~= t then
+			return forget(t, restore, reason)
+		end
+		t.gd = nil
+		forget(t, restore, reason)
+		if restore and g.took and reason ~= "zone" and reason ~= "gone" and N.exists(h) then
+			call("PED::_SET_PED_BLEEDOUT_TIME", "h,f32->", h, S.now - g.t0 + 40)
+		end
+	end
+
+	---------------------------------------------------------------------------------------------
+	-- For the menu
+	---------------------------------------------------------------------------------------------
+	function Vd.test(t: { [string]: any }): boolean
+		return start(t, "crit", nil, true, nil, nil, "test")
+	end
+
+	function Vd.text(): string
+		if Vd.took > 0 then
+			return string.format("yes (%d so far)", Vd.took)
+		elseif Vd.off then
+			return "no"
+		end
+		return if cfg.game_down > 0 then "not tried yet" else "off"
+	end
+end
+
+-------------------------------------------------------------------------------------------------
+-- Stabbing someone on the ground (v7.7.0). The game stomps on the dead, and often on someone who's only down, whatever
+-- you hold. It has a stab and a chop for someone on the ground as well. So when a stomp of yours begins with a blade in
+-- your hand, the mod asks the game for that move instead, at the same person. The hit is the game's own. The dead take
+-- no harm from it and the game notes nothing: their wound and their blood are the mod's.
+-------------------------------------------------------------------------------------------------
+local function groundStab(ctx)
+	local cfg, S, N, T, B, K, C = ctx.cfg, ctx.S, ctx.N, ctx.T, ctx.B, ctx.K, ctx.C
+	local call, log, valid, input = ctx.call, ctx.log, ctx.valid, ctx.input
+	-- the game's names for its moves: its three stomps, and what a knife and a heavy blade do there
+	local STOMPS = { 0x8E106171, 0xDE10F0E9, 0x313D3654 }
+	local STABS = { 0x01181B90, 0x52B73ECD, 0x73267FAB }
+	local CHOPS = { 0x0C342F4E, 0xFA588B97, 0x2DE272AA }
+	local HEAVY = { [0xD5B28DE0] = true, [0xED6E6008] = true } -- cleaver, machete
+	local SPOTS = { K.CHEST, K.PELVIS, K.HEAD_BONE, K.NECK_BONE, K.L_CALF, K.R_CALF, K.L_FOREARM, K.R_FOREARM }
+	-- way: the game's scripts set a switch when it's you who acts; if it won't have it so, without
+	local G: { [string]: any } = { way = 1, missed = 0, stuck = 0, told = 0 }
+	T.Gs = G
+
+	local function tell(text: string)
+		if cfg.log_hits and G.told < 24 then
+			G.told += 1
+			log("stab on the ground: " .. text)
+		end
+	end
+
+	local function doing(move: number): boolean
+		local ok, r = call("PED::IS_PED_PERFORMING_MELEE_ACTION", "h,i32,u32->b", S.player, 0, move)
+		return ok and r == true
+	end
+
+	local function lies(h: string): boolean
+		if N.is_dead(h) or N.is_ragdoll(h) then
+			return true
+		end
+		local t = S.tracked[h]
+		return t ~= nil and T.on_ground(t)
+	end
+
+	-- Whom you're at: the game knows, if that one is down. Else the nearest one who lies there.
+	local function victim(): string?
+		local ok, h = call("PED::GET_MELEE_TARGET_FOR_PED", "h->h", S.player)
+		local aim = if ok and valid(h) and h ~= S.player and N.exists(h) and N.dist(h) < 3 then h else nil
+		if aim ~= nil and lies(aim) then
+			return aim
+		end
+		local best, at = nil, 2.2
+		for who in S.tracked do
+			local d = N.dist(who)
+			if d < at and lies(who) then
+				best, at = who, d
+			end
+		end
+		for _, c in S.corpses do
+			local d = N.dist(c.handle)
+			if d < at then
+				best, at = c.handle, d
+			end
+		end
+		return best or aim
+	end
+
+	-- the blade is down, or the next stab is on its way
+	local body, late
+	local function land(g: { [string]: any })
+		if g.done then
+			return
+		end
+		g.done = true
+		if g.dead then
+			body(g.h)
+		elseif not g.hit then
+			late(g.h)
+		end
+	end
+
+	-- The game's call for "straight into this move": one record with who, at whom, two switches and the move's name.
+	local function begin(h: string, i: number)
+		if G.now ~= nil then
+			land(G.now)
+		end
+		local move = (if HEAVY[S.weapon] then CHOPS else STABS)[i]
+		local b = buffer.create(0x50)
+		buffer.writestring(b, 0x00, S.player)
+		buffer.writestring(b, 0x10, h)
+		buffer.writeu8(b, 0x20, if G.way == 1 then 1 else 0)
+		buffer.writeu8(b, 0x21, 1) -- now, without walking up first
+		buffer.writeu32(b, 0x24, move)
+		if not call("TASK::TASK_PUT_PED_DIRECTLY_INTO_MELEE", "buf->", b) then
+			G.off = true
+			log("stab on the ground: the game's call for it doesn't work here; stomps stay")
+			return
+		end
+		S.melee_t = S.now
+		G.over = nil
+		G.now = { h = h, move = move, t0 = S.now, dead = N.is_dead(h) }
+	end
+
+	-- A stab into a body: the part under your hand opens, and it bleeds.
+	function body(h: string)
+		if not N.exists(h) then
+			return
+		end
+		local c
+		for _, x in S.corpses do
+			if x.handle == h then
+				c = x
+			end
+		end
+		c = c or { spots = {}, hits = 0, pools = 0 }
+		c.hits += 1
+		c.next_hit = S.now + 0.5 -- (should the game note it after all)
+		if c.until_t ~= nil then
+			c.until_t = math.max(c.until_t, S.now + 20)
+		end
+		if cfg.anti_launch then
+			B.laid(h, true, 0)
+		end
+		local spot, at = K.CHEST, 9
+		local ok, hx, hy, hz = N.bone_pos(S.player, K.R_HAND)
+		if ok then
+			for _, bone in SPOTS do
+				local there, x, y, z = N.bone_pos(h, bone)
+				local d = if there then math.sqrt((x - hx) ^ 2 + (y - hy) ^ 2 + (z - hz) ^ 2) else 99
+				if d < at then
+					spot, at = bone, d
+				end
+			end
+		end
+		local zone = ctx.BONE_ZONE[spot] or "body"
+		tell(string.format("a body, %s (%d so far)", zone, c.hits))
+		S.last_event = "stabbed a body (" .. zone .. ")"
+		if not cfg.blood_on or c.hits > 12 then
+			return
+		end
+		c.spots[zone] = (c.spots[zone] or 0) + 2
+		B.pack(h, B.zone_pack(zone), math.min(1, 0.5 + 0.1 * c.spots[zone]) * cfg.blood_amount)
+		local there, x, y, z = N.bone_pos(h, spot)
+		if there and B.drop_ok(x, y, z, K.FACE_GAP) then
+			B.drop(x, y, z - 0.1, 0.25)
+		end
+		if c.hits % 2 == 0 and c.pools < 3 and B.pool_ok() then
+			c.pools += 1
+			B.took_pool()
+			B.add_pools(h)
+		end
+	end
+
+	-- The blade can go past them: the game's move is made for someone who lies flat. If they're still there, it counts.
+	function late(h: string)
+		if not N.exists(h) or N.is_dead(h) or N.dist(h) > 2.2 or C.blocked(h, true) then
+			return
+		end
+		local ok, by = call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h, S.player, true, true)
+		if not ok or by ~= true then
+			tell("the game noted no hit; it counts")
+			call("PED::APPLY_DAMAGE_TO_PED", "h,i32,i32,h,b,u32->", h, 45, 0, S.player, false, S.weapon)
+		end
+	end
+
+	local function follow(g: { [string]: any })
+		local on = doing(g.move)
+		if g.on == nil then
+			if on then
+				g.on = S.now
+				G.missed = 0
+				if not G.works then
+					G.works = true
+					log(string.format("stab on the ground: the game took it (way %d)", G.way))
+				end
+			elseif S.now - g.t0 > 0.4 then
+				G.now = nil
+				G.missed += 1
+				if not G.works then
+					G.way = 3 - G.way
+				end
+				if G.missed >= 4 then
+					G.off = true
+					log("stab on the ground: the game doesn't take it; stomps stay")
+				end
+			end
+			return
+		end
+		local went = S.now - g.on
+		if not on or went >= (if g.dead then 0.45 else 1.6) then
+			land(g)
+		end
+		if not on or went > 3 then
+			G.now = nil
+			G.over = { t0 = S.now, last = S.now, push = 0 }
+		end
+	end
+
+	-- Can you walk off afterwards? You want to and you don't move: then the game still holds you in that move.
+	local function walks(): boolean
+		for _, axis in { "LX", "LY" } do
+			local ok, v = pcall(function()
+				return math.abs(input.pad_axis(axis))
+			end)
+			if ok and v > 0.5 then
+				return true
+			end
+		end
+		for _, key in { "W", "A", "S", "D" } do
+			if input.is_down(key) then
+				return true
+			end
+		end
+		return false
+	end
+	local function after(o: { [string]: any })
+		if N.speed(S.player) > 0.4 then
+			G.over = nil
+			if o.freed ~= nil then -- letting go helped, so it did hold you (a wall in front of you goes on holding)
+				G.stuck += 1
+				G.off = G.stuck >= 2
+				log("stab on the ground: you couldn't walk off afterwards; let go"
+					.. (if G.off then ". Stomps stay from now on" else ""))
+			end
+			return
+		elseif S.now - (o.freed or o.t0) > (if o.freed then 0.8 else 4) then
+			G.over = nil
+			return
+		end
+		o.push = if walks() then o.push + S.now - o.last else 0
+		o.last = S.now
+		if o.push >= 1.2 and o.freed == nil and not N.flag("PED::IS_PED_GETTING_INTO_A_VEHICLE", S.player) then
+			o.freed = S.now
+			call("TASK::CLEAR_PED_TASKS", "h,b,b->", S.player, false, false)
+		end
+	end
+
+	local function tick()
+		if S.player == nil or C.mode then
+			G.now, G.over = nil, nil
+			return
+		end
+		if G.now ~= nil then
+			follow(G.now)
+		elseif G.over ~= nil then
+			after(G.over)
+		end
+		local g = G.now
+		if not cfg.stab_down or G.off or S.weapon_cls ~= "blade" or S.in_vehicle
+			or (g ~= nil and (g.on == nil or S.now - g.on < 0.3)) then -- (the game needs a moment for it)
+			return
+		end
+		for i, stomp in STOMPS do
+			if doing(stomp) then
+				local h = victim()
+				if h ~= nil and not C.blocked(h, true) then
+					begin(h, i)
+				end
+				return
+			end
+		end
+	end
+
+	local on_hit = B.on_hit
+	function B.on_hit(t: { [string]: any }, hit: { [string]: any })
+		if G.now ~= nil and G.now.h == t.handle and hit.cls == "blade" then
+			G.now.hit = true
+		end
+		on_hit(t, hit)
+	end
+
+	local bodies = B.update_corpses
+	function B.update_corpses()
+		bodies()
+		local ok, err = pcall(tick)
+		if not ok then
+			G.off, G.now, G.over = true, nil, nil
+			log("stab on the ground failed: " .. tostring(err))
+		end
+	end
+end
+
 function Compat.install(ctx)
 	finder(ctx)
+	owners(ctx)
 	fading(ctx)
 	brawl(ctx)
 	feet(ctx)
 	knives(ctx)
 	shotgun(ctx)
 	undead(ctx)
+	disabled(ctx)
+	groundStab(ctx)
 	local C,S,cfg=ctx.C,ctx.S,ctx.cfg
 	local N,B,T,Scan=ctx.N,ctx.B,ctx.T,ctx.Scan
 	local call,valid,note,log=ctx.call,ctx.valid,ctx.note,ctx.log
@@ -2122,6 +3545,7 @@ function Compat.install(ctx)
 	local lastPlayer,lastCharacter,reportedFile=nil,nil,false
 	local waitingForEnable=false
 	C.files=settingsFiles(ctx)
+	C.limbs=lateLimbs(ctx)
 	controller(ctx)
 	standBy(ctx)
 	local nextStory,inMission,inScene,noted=0,false,false,false
@@ -2247,6 +3671,7 @@ function Compat.install(ctx)
 		if type(p)~="table" or type(p.installed)~="boolean" or type(p.loaded)~="boolean"
 			or type(p.venues)~="string" or #p.venues>16384 then return end
 		if p.files==true then C.files.hello() end
+		C.limbs.heard(p.limbs)
 		if p.loaded and not p.installed then return end
 		if detected==true and not p.installed then return end
 		if detected==p.installed and loaded==p.loaded and previousRows==p.venues then return end
@@ -2426,16 +3851,31 @@ function Compat.install(ctx)
 	end
 
 	-- Check the NPC as well as the player, including distant targets.
-	-- Cache within one script tick across aim, melee, nearby and damage scans.
-	local cache = {}
-	function C.blocked(h)
+	-- Cache within one script tick across aim, melee, nearby and damage scans. Someone well away from every ring can't
+	-- walk into one in a moment: a passer-by is looked up again within a second. (In a crowd that was a fifth of all
+	-- calls.) Whoever you aim at or fight, whoever the mod does something to, and sure: every time.
+	local cache,clear,clearOf,clearNext = {},{},nil,0
+	function C.blocked(h, sure)
 		if C.mode or protected[h] then return true end
 		if cache[h]~=nil then return cache[h] end
 		local story=inMission and cfg.missions==2 and fromStory(h)
 		if not story and #clubs==0 and count==0 then return false end
+		if clearOf~=clubs or count>0 or S.real>=clearNext then
+			table.clear(clear)
+			clearOf,clearNext=clubs,S.real+30
+		end
+		if not story and not sure and S.real<(clear[h] or 0) and h~=S.melee_target then
+			local t=S.tracked[h]
+			if not t or t.state=="watch" then return false end
+		end
 		local known,x,y,z = N.coords(h)
 		local result = story or not known or findArea(x,y,z,10)~=nil
 		cache[h]=result
+		if not result and count==0 then
+			local gap=40
+			for _,v in clubs do gap=math.min(gap,math.sqrt((x-v.x)^2+(y-v.y)^2)-v.radius-10) end
+			if gap>0 then clear[h]=S.real+gap/40 end
+		end
 		return result
 	end
 
@@ -2450,7 +3890,8 @@ function Compat.install(ctx)
 			return if detected then "Auto" else "Not found"
 		elseif id=="compat_owners" then return tostring(activeOwners)
 		elseif id=="compat_npcs" then return tostring(protectedCount)
-		elseif id=="compat_effects" then return tostring(C.effects) end
+		elseif id=="compat_effects" then return tostring(C.effects)
+		elseif id=="compat_limbs" then return C.limbs.info() end
 		return ""
 	end
 
@@ -2561,10 +4002,10 @@ function Compat.install(ctx)
 			if C.blocked(h) then T.hold(h,true) end
 		end
 		for i=#S.pushes,1,-1 do
-			if C.blocked(S.pushes[i].handle) then table.remove(S.pushes,i) end
+			if C.blocked(S.pushes[i].handle,true) then table.remove(S.pushes,i) end
 		end
 		for i=#S.reflexes,1,-1 do
-			if C.blocked(S.reflexes[i].h) then table.remove(S.reflexes,i) end
+			if C.blocked(S.reflexes[i].h,true) then table.remove(S.reflexes,i) end
 		end
 		for i=#S.corpses,1,-1 do
 			local h=S.corpses[i].handle
@@ -2601,6 +4042,7 @@ function Compat.install(ctx)
 	function C.tick()
 		notify()
 		C.files.tick()
+		C.limbs.tick()
 		if C.mode and cfg.enabled and not ctx.M.was_enabled and zone and zone~=pending and zone~=unreadable then
 			note(if C.mode=="blood" then zone.name.." - Euphoria blood only"
 				elseif zone.story then "Euphoria rests: "..string.lower(zone.name) else "Euphoria paused by "..zone.name)

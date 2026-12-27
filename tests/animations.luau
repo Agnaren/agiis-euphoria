@@ -52,6 +52,7 @@ local function start(animations)
     replies["ENTITY::APPLY_FORCE_TO_ENTITY"]=function(_,_,x,y,z,_,_,_,bone)p.forces[bone]={x,y,z} end
     local a=boot()
     a.cfg.enabled,a.cfg.guard_on,a.cfg.tough_on,a.cfg.death_buffer=true,false,false,0
+    a.cfg.game_down=0 -- the game's own disabled state has its own tests
     a.cfg.hand_on_wound,a.cfg.ground_fight,a.cfg.pain_sounds=true,true,false
     a.S.now,a.S.player=10,string.rep("p",16)
     a.T.track(h)

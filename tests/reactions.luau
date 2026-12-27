@@ -109,6 +109,7 @@ local function start(options, stored)
     a.seed(nr) -- every try rolls its own dice
     w.hand = a.K.R_HAND
     a.cfg.enabled, a.cfg.log_hits, a.cfg.menu_pause, a.cfg.tough_on, a.cfg.blood_pools = true, true, false, false, false
+    a.cfg.game_down = 0 -- the game's own disabled state has its own tests
     for k, v in options or {} do a.cfg[k] = v end
     function w.run(seconds, each)
         local stop = w.t+seconds
@@ -1025,6 +1026,129 @@ do
     b, w = armed()
     b.Nl.test(w.person(), true)
     check("And the head test", (w.person().state == "ko" or w.person().state == "daze") and w.hp > 0)
+end
+
+-- Nobody is let go of (7.7.0): the game or another mod sets somebody's health. Up to 7.6.4 that person didn't react to
+-- anything for a few seconds, and for as long as you kept shooting them. The numbers are from a player's logs. ------------
+local LEG = 0xE39F3D9A
+do
+    local kept, felt, n = 0, 0, 0
+    for _, p in PUT do
+        for _, hitToo in {false, true} do
+            for _ = 1, 4 do
+                n += 1
+                local a, w = start({head_instant=0, downed_finish=0, survive_chance=1, hurt_s=0, body_drop_chance=0, tough_on=false})
+                w.weapon = PISTOL
+                w.run(0.6)
+                p[2](a, w.person(), w)
+                w.run(0.3)
+                local t, st = w.person(), w.person().state
+                local real, wounds = a.T.real(t), t.gs+t.wounds
+                w.mx, w.hp = w.mx+50, w.hp+50
+                if hitToo then w.hit(CHEST, 20) else w.run(2/HZ) end
+                if w.person() == t and t.base_max == 250 and t.buffer == 100000 and (t.state == st or hitToo) then kept += 1 end
+                if hitToo and w.said("health left") then felt += 1 end
+                if not hitToo and math.abs(a.T.real(t)-real-50) > 3 then kept -= 1 end
+            end
+        end
+    end
+    check(string.format("50 more health from the game: watched on in the same state (%d of %d)", kept, n), kept == n)
+    check(string.format("A shot at the same moment counts (%d of %d)", felt, n/2), felt == n/2)
+end
+do
+    -- the game leaves them exactly 10 at your shot: up to 7.6.4 the next bullet killed them without any reaction
+    for _, who in {"yours", "somebody else's"} do
+        local bad, n, dead, worst = 0, 0, 0, ""
+        for _, p in PUT do
+            for _, bone in {HEAD, CHEST, LEG} do
+                for _, grace in {false, true} do
+                    for _ = 1, 3 do
+                        n += 1
+                        local a, w = start({downed_finish=0.2, tough_on=false, guard_on=true})
+                        w.weapon = PISTOL
+                        w.run(0.6)
+                        p[2](a, w.person(), w)
+                        if not grace then w.run(0.9) end
+                        if who == "yours" then
+                            w.hit(bone, w.hp-10)
+                        else
+                            local others = true
+                            replies["PED::IS_PED_SHOOTING"] = function() return false end
+                            replies["ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED"] = function(h) return h == w.o and others end
+                            w.run(1.6)
+                            w.bone, w.hp = bone, 10
+                            w.run(1/HZ)
+                            others = false
+                        end
+                        w.run(2/HZ)
+                        local t = w.person()
+                        if w.hp <= 0 then
+                            dead += 1
+                        elseif not t or t.buffer ~= 100000 or w.hp < t.buffer-200 or w.mx ~= t.owned_max
+                            or not w.said("one hit took nearly everything: 10 of 100200") then
+                            bad += 1
+                            worst = string.format("%s, 0x%X, %s: %s of %s, %s", p[1], bone, tostring(grace), tostring(w.hp), tostring(w.mx),
+                                if t then t.state else "nobody")
+                        end
+                        w.run(1.5)
+                        if w.hp > 0 and (not w.person() or w.hp < 90000) then bad += 1 worst = p[1].." later" end
+                    end
+                end
+            end
+        end
+        check(string.format("10 health left after a shot of %s: the hidden part comes back, or it kills (%d dead of %d) %s", who, dead, n, worst), bad == 0)
+    end
+    -- as deadly as the same shot without that
+    local shots = {[true]=0, [false]=0}
+    for _, ten in {true, false} do
+        for i = 1, 60 do
+            local a, w = start({tough_on=false, hs_again=0})
+            w.weapon = PISTOL
+            w.run(0.6)
+            a.seed(5000+i)
+            w.hit(HEAD, if ten then w.hp-10 else 240)
+            w.run(1)
+            if w.hp <= 0 then shots[ten] += 1 end
+        end
+    end
+    check(string.format("A headshot like that kills as often as any other (%d and %d of 60)", shots[true], shots[false]),
+        math.abs(shots[true]-shots[false]) <= 6 and shots[true] >= 20 and shots[true] <= 52)
+    local lived, reacted = 0, 0
+    for _ = 1, 40 do
+        local a, w = start({tough_on=false, spine_on=false, heart_chance=0, survive_chance=1})
+        w.weapon = PISTOL
+        w.run(0.6)
+        w.hit(CHEST, w.hp-10)
+        w.run(1)
+        local t = w.person()
+        if t and w.hp > 0 then lived += 1 end
+        if t and (t.state ~= "watch" or t.wounds > 0) then reacted += 1 end
+    end
+    check(string.format("To the chest they're badly hurt, not dead (%d of 40 live, %d show it)", lived, reacted), lived >= 34 and reacted >= 34)
+end
+do
+    local a, w = start({tough_on=false})
+    w.weapon = PISTOL
+    w.run(0.6)
+    local t = w.person()
+    w.hp = 10
+    w.run(2/HZ)
+    check("Down to 10 without a shot: no hit, they have just that now", w.person() ~= t and w.person().state == "watch" and w.hp == 10
+        and w.mx == 200 and a.S.stats.headshots == 0 and w.person().wounds == 0)
+    w.run(2.5)
+    check("And the hidden health goes back on", w.hp == 100010 and w.person().buffer == 100000)
+    -- a mod that makes everybody tougher after ours went on: it doubled the hidden part, too
+    for _, k in {{2, true}, {1.5, true}, {3, false}} do
+        a, w = start({tough_on=false})
+        w.mx = w.mx*k[1]
+        if k[2] then w.hp = w.hp*k[1] end
+        w.run(0.4)
+        t = w.person()
+        check(string.format("Everything times %g by another mod: %d of %d is theirs now, and not a hundred thousand more", k[1], w.hp, w.mx),
+            t and t.buffer == 0 and w.mx == 200*k[1] and w.hp == (if k[2] then 200*k[1] else 200))
+        w.run(3)
+        check("With the hidden health on top again", w.person() == t and t.buffer == 100000 and a.T.real(t) == w.hp-100000)
+    end
 end
 
 -- Nobody lives on nothing (7.6): fire, water, explosions and other people's bullets. The hidden health swallowed them ------

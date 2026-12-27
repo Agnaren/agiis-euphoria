@@ -91,6 +91,7 @@ local function start(options,preset)
     a=boot()
     if preset then a.M.load_preset(preset) end
     a.cfg.enabled,a.cfg.log_hits,a.cfg.tough_on=true,true,true -- with the hidden health, as in the game
+    a.cfg.game_down=0 -- the game's own disabled state has its own tests
     -- luck off: every person here is the same
     a.cfg.sucker_chance,a.cfg.ko_lucky,a.cfg.give_up,a.cfg.rocked_chance,a.cfg.knockdown_chance,a.cfg.daze_chance,a.cfg.escalate,a.cfg.punch_disarm=0,0,0,0,0,0,0,0
     a.cfg.punch_feel,a.cfg.fight_types,a.cfg.ko_delay,a.cfg.ko_fist_min,a.cfg.ko_fist_max,a.cfg.aftermath=false,false,0,12,12,0

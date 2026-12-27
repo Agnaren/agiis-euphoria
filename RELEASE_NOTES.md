@@ -1,13 +1,22 @@
 **Brutal, dramatic ragdoll and injury reactions for GTA VI.**
 Made by **Agnar**, with some help from Claude.
 
-**People finish getting up before they pass out, knives and grabs work, and nobody is unkillable.** Brutal
-is strong again, and a few more people live through a headshot.
+> **This is a beta.** The new parts are checked on the PC, but they haven't been tested in the real game
+> yet, so you may find bugs. The last finished version is
+> [7.6.4](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.6.4). To go back, copy its files over
+> these. Your settings and saves stay.
+>
+> **Found a bug?** Turn on **Main > Log hits**, play until it happens again and close the game. Then
+> [tell us](https://github.com/Agnaren/agiis-euphoria/issues) what you did, and add `vise.log` from your
+> game folder.
+
+**You can stab people on the ground and cut up bodies any time, and more people react to your shots.** The
+badly hurt can end up in the game's own disabled state, most of all with body armor.
 
 ### Install
 
 1. Close the game. If you're updating, back up `scripts/.data/agiis_euphoria.json`.
-2. Download **Agiis-Euphoria-v7.6.4.zip** below. Copy **both** `scripts` and `plugins`
+2. Download **Agiis-Euphoria-v7.8.0-beta.zip** below. Copy **both** `scripts` and `plugins`
    into your game folder. Merge the folders and replace all four matching Agii files.
 3. Start the game and press **F1**. On a controller, hold **R1** and press **D-pad Up**.
 
@@ -15,6 +24,40 @@ F1 does nothing? See [what to check](https://github.com/Agnaren/agiis-euphoria#i
 Your settings and saves stay. Where they still have the old numbers, they take the new ones by
 themselves. If you come from 7.5.5 or older and use a preset, load it once more.
 Use **VISE 0.9.0 or newer** with its `scripts/lib` folder. Fight Club VI is optional.
+
+### What to try
+
+1. With a knife in your hand, attack someone who lies on the ground. Do you stab, or do you still stomp?
+2. Kill someone, wait 15 seconds, and use a weapon that can cut something off right after a kill. Does it
+   still come off? What does **Blood > Works here** say?
+3. Aim at someone standing and run **Main > Test > Disabled**. Does it look right?
+4. Shoot into a crowd. Does anyone take a shot without reacting?
+
+### New in 7.8.0
+
+- **Stab people on the ground.** With a knife, a cleaver or a machete you stab whoever lies there, also the
+  dead. Before, you mostly stomped on them. It's the game's own move, it bleeds, and a few of them kill.
+  Switch it off with **Fights > Stab on the ground**. If you also use Enhanced Gore, let only one of the
+  two mods do it.
+- **Cut up bodies any time.** The game stops that 10 seconds after someone dies. Now a body can lose limbs
+  for as long as it lies there. **Blood > Dismember any time** turns it on and off, and **Works here** says if
+  it works on your PC. The file in `plugins` does this, so copy that one, too.
+- **Everyone near you is watched,** within about 100 m and up to 80 people. The game's own list never names
+  more than 23, so in a crowd Agii missed some of them. Someone who gets out of a car is watched at once.
+- **Nobody is let go of.** When the game changed someone's health, Agii ignored them for a few seconds,
+  and your shots only did what they do without the mod. Now it keeps watching them. It happened most to
+  tough people.
+- **The game's own disabled state.** People who are badly hurt can end up on the ground and out of the
+  fight, in the game's own animations. Agii kept them out of it, because it blocks the game's critical hits
+  and gives people hidden health.
+- **With body armor it happens most.** About 9 in 10 of those who go down from shots to the body or the
+  legs are disabled, and about half of those who live through a headshot. Without armor it's about half of
+  those who'd lie there otherwise.
+- **After that,** some bleed out, and others get back up after a while. A shot to the head kills them, or a
+  few to the body.
+- **You set how often.** See **Disabled state** on the **Shots** tab. **Works here** says if the game takes
+  it. If it doesn't, people go down the way they did before.
+- **See it right away** with **Main > Test > Disabled**.
 
 ### New in 7.6.4
 
@@ -79,7 +122,8 @@ Use **VISE 0.9.0 or newer** with its `scripts/lib` folder. Fight Club VI is opti
 - In a busy street, Agii could miss your first shot. The person you aim at is always watched now.
 - **Kill anyone** works on people in god mode again. Turn it off and they get it back.
 
-Thanks to **GigaChud**, **Boben**, **YEX**, **Ddsuave**, **joykrissa**, **ViceLord**, **KaptenJ4F** and everyone else
+Thanks to **LonelyStar**, **GigaChud**, **Boben**, **YEX**, **Ddsuave**, **joykrissa**, **ViceLord**, **KaptenJ4F** and everyone else
 who reports what goes wrong.
 
-Older changes are in [CHANGELOG.md](https://github.com/Agnaren/agiis-euphoria/blob/main/CHANGELOG.md).
+Everything in detail, and the older changes, are in
+[CHANGELOG.md](https://github.com/Agnaren/agiis-euphoria/blob/v7.8.0-beta/CHANGELOG.md).

@@ -1,5 +1,74 @@
 # Changelog
 
+## 7.8.0 (beta)
+
+The new parts are checked on the PC, but they haven't been tested in the real game yet.
+
+#### Stabbing people on the ground
+
+- With a knife, a cleaver or a machete in your hand, you stab whoever lies on the ground, also the
+  dead. Before, you mostly stomped on them, because that's what the game does.
+- It's the game's own stab, and with the cleaver and the machete its own chop. It bleeds where the blade
+  goes in, and a few of them kill someone who's down.
+- New on the **Fights** tab: **Stab on the ground**. Switch it off, and you stomp the way you did
+  before. If the game doesn't take the stab, you stomp too, and `vise.log` says so.
+- The Enhanced Gore mod can do this as well. If you use both mods, switch it off in one of them.
+
+#### Cutting up bodies
+
+- In the game, a body can lose limbs until 10 seconds after someone died. Now that goes on for as long
+  as the body lies there. Which weapons cut off what is still up to the game.
+- New on the **Blood** tab: **Dismember any time**, on from the start. Switch it off, and it's 10
+  seconds again. **Works here** says if it works on your PC, and so does `vise.log`.
+- No script can change this, because it's deep in the game's own code. The small file in `plugins`
+  does it: it changes two bytes of the running game in memory, and puts them back when you switch it
+  off, while the mod rests in a mission or a cutscene, and when VISE stops it. The files of your game
+  stay as they are.
+- It only does that in game version 1.0.2.1, and only if the code there is exactly what it knows. If
+  another mod has already lifted the limit, Agii leaves that alone.
+
+#### Everyone near you
+
+- Agii watches everyone within about 100 m before you shoot, up to 80 people. Before, it missed some of
+  them in a crowd: the game's list of people nearby never names more than 23, and people in cars and
+  animals take places on it, too.
+- Now Agii also asks the people around you who's near them. In a test on the PC it knew a crowd of 60
+  after about a second.
+- Someone who gets out of a car near you is watched at once.
+- With VISE 1.1 or newer there's a full list of everyone, and Agii uses that. **Guns > Finder** says
+  "everyone" then.
+
+#### Nobody is let go of
+
+- When someone's health wasn't what Agii expected, it took that for another mod and ignored them for 3
+  to 8 seconds. Your shots only did what they do without the mod then. Now it takes over the new
+  numbers and keeps watching them.
+- It happened most to tough people, because the game moves their highest health by one. It also
+  happened when the game gave someone 50 more health, or when a shot left them with 10.
+- If someone's health keeps changing, Agii watches them without hidden health, so it never fights
+  another mod over it.
+- With **Main > Log hits** on, `vise.log` says whose health changed and what Agii did.
+
+#### The game's own disabled state
+
+- People who are badly hurt can end up in the game's own disabled state now: on the ground and out of
+  the fight, in the game's own animations. Before, they only lay there limp and bled.
+- With body armor it happens most. About 9 in 10 of those who go down from shots to the body or the
+  legs are disabled, and about half of those who live through a headshot. Without armor it's about
+  half of those who'd lie there otherwise.
+- Why it hardly ever happened: the game disables someone when their health drops to a third, and its
+  critical hits do that in one go. Agii has blocked those hits since 7.5.6, because they could also
+  kill on the spot, and its hidden health kept everyone far above that line. Now Agii takes the hidden
+  health off, and the game does the rest.
+- Some of them bleed out, others get back up after a while. They don't have much health left: a shot
+  to the head kills them, or a few to the body.
+- The rest of a burst hardly ever kills someone with body armor while they're going down.
+- New on the **Shots** tab: **Disabled state** sets how often, 50% from the start. At 0% people go down
+  the way they did before. **Works here** says if the game takes it. If it doesn't, they go down the
+  way they did before, too.
+- See it right away: **Main > Test > Disabled**.
+- Agii leaves people alone whom the game has disabled itself.
+
 ## 7.6.4
 
 #### Fist fights

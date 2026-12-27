@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.6.4 for GTA VI 1.0.2.1 under VISE
+-- Agii's Euphoria v7.8.0 for GTA VI 1.0.2.1 under VISE
 -- Install scripts/ and plugins/ together. The VISE detector is plugins/AgiisCompatibility.asi.
 -- Made by Agnar, with some help from Claude.
 --
@@ -20,7 +20,8 @@
 --   Blood:  wounds bleed, drip on the ground as people move, and people bleed out.
 --   Cars:   what happens to someone you hit depends on how fast you were going.
 --
--- v7.6.4: people finish getting up, knives and holds play out, nobody is unkillable, and Brutal's guns are strong again.
+-- v7.8.0: bodies can lose limbs for as long as they lie there, a blade stabs whoever lies on the
+--         ground, and everyone near you is watched.
 --         CHANGELOG.md has every version.
 --
 -- Keys:   F1 opens the menu, on a controller hold R1 and press D-pad Up (change them on the menu's
@@ -34,7 +35,7 @@
 -- rate some frames get no menu: tick_hz = 240 fixes it.
 
 local TAG = "agiis_euphoria: "
-local LIB_VERSION = "7.6.4"
+local LIB_VERSION = "7.8.0"
 local VERSION = LIB_VERSION
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
@@ -116,7 +117,7 @@ local K = {
 	L_FOOT = 0x3EC3BB37,
 	R_FOOT = 0xAFCE3373,
 	KNUCKLES = 0xE9578D10,
-	MAX_TRACKED = 40,
+	MAX_TRACKED = 80,
 	FORGET_AFTER_S = 25.0,
 	RAGDOLL_WAIT_S = 0.4,
 	LIVE_CLAMP_S = 1.6,
@@ -139,7 +140,7 @@ local K = {
 	DOWNED_NAMES = {
 		spine = "paralysed", leg_fatal = "leg wound", bleed = "bleeding out", leg = "leg wound", drop = "down",
 		car = "hit by a car", brain = "brain injury", crit = "critical", gut = "winded", wounds = "badly wounded",
-		beaten = "beaten", fall = "fall injury", wall = "against the wall",
+		beaten = "beaten", fall = "fall injury", wall = "against the wall", disabled = "disabled",
 	},
 	-- how fast a wound bleeds: the part of a person's health lost per second (more wounds add up,
 	-- each a little less, never past BLEED_CAP)
@@ -339,6 +340,7 @@ local DEFAULTS = {
 	buckle_on = true, -- shot again and again: the knees buckle, they stagger, then go down or keep going
 	buckle_chance = 0.55,
 	-- people on the ground
+	game_down = 0.5, -- the badly hurt go to the game's own disabled state (with a vest nearly all of them)
 	downed_writhe = true,
 	downed_drop_gun = true,
 	downed_limb_survive = true,
@@ -388,6 +390,7 @@ local DEFAULTS = {
 	fist_body = 0.5, -- body punches
 	blunt_damage = 0.45, -- bats, pipes, hammers
 	blade_damage = 1.0, -- knives
+	stab_down = true, -- a blade stabs whoever lies on the ground (the game stomps on them)
 	fight_stand = true, -- harder to knock over in a fist fight
 	knockdown_chance = 0.04,
 	fight_types = true, -- brawlers, boxers, cowards, drunks, hotheads
@@ -470,6 +473,7 @@ local DEFAULTS = {
 	spot_bleed = true, -- bats, knives and guns: the same spot hit again opens up
 	spot_hits = 3,
 	corpse_bleed = true,
+	late_limbs = true, -- bodies can lose limbs for as long as they lie there (the game: 10 seconds)
 	pack_face = 1,
 	pack_body = 2,
 	pack_big = 3,
@@ -2000,15 +2004,15 @@ function T.sweep_holds()
 					done = S.real - hold.at > 3 -- their own health again: nothing of ours is left on them
 				end
 			end
-		elseif ok and exists == true and S.real - hold.at > math.min(30, 2 * 2 ^ (T.tries[h] or 0))
+		elseif ok and exists == true and S.real - hold.at > math.min(8, 2 * 2 ^ (T.tries[h] or 0))
 			and not C.blocked(h) then
 			-- Their health changed in a way we didn't expect. Two looks in a row at the same, ordinary
-			-- health, and they are watched again (after 2, 4, 8, 16 and then 30 s each time; from the
-			-- third time on without hidden health). Someone nobody watches doesn't react to anything.
+			-- health (or less: they're being shot), and they are watched again (after 2, 4 and then 8 s each
+			-- time; from the third time on without hidden health). Someone nobody watches doesn't react.
 			local hp, mx = N.health(h), N.max_health(h)
 			if finite(hp) and finite(mx) and hp > 0 then hp, mx = T.unhide(h, hp, mx) end
 			if finite(hp) and finite(mx) and hp > 0 and hp <= mx and mx <= 1000 then
-				done = hp == hold.hp and mx == hold.mx
+				done = hold.hp ~= nil and hp <= hold.hp + 3 and N.near(mx, hold.mx)
 				hold.hp, hold.mx = hp, mx
 				if done then T.tries[h] = (T.tries[h] or 0) + 1 end
 			end
@@ -2072,7 +2076,9 @@ function T.health_changed(t, hp: number, mx: number): boolean
 	return t.buffer >= 1000 and hp > 0 and hp <= low and not N.near(hp, math.floor(mx / 3))
 end
 
-function T.check_health(t, hp: number): boolean
+-- reading: U.ped, which reads a hit next and is the only one that acts on a change (T.keep). For the others false
+-- means: not now.
+function T.check_health(t, hp: number, reading: boolean?): boolean
 	if not cfg.enabled or S.tracked[t.handle] ~= t or not finite(hp) then
 		return false
 	end
@@ -2080,20 +2086,18 @@ function T.check_health(t, hp: number): boolean
 		T.forget(t, true, "zone")
 		return false
 	end
+	if reading then
+		t.struck = nil
+		-- a passer-by with the health they had: their maximum is looked at four times a second
+		if hp == t.last_hp and t.state == "watch" and S.now < (t.mx_next or 0) then return true end
+		t.mx_next = S.now + 0.25
+	end
 	local mx = N.max_health(t.handle)
 	if not finite(mx) or mx <= 0 then
 		T.check_despawn(t)
 		return false -- no hit processing, cleanup or revival from an unreadable snapshot
 	end
-	if T.health_changed(t, hp, mx) then
-		if t.buffer == 0 and t.extra == 0 and hp > 0 and hp <= mx and mx <= 1000 then
-			t.base_max, t.owned_max, t.last_hp = mx, mx, hp -- nothing of ours on them: it's just their new maximum
-			return true
-		end
-		T.forget(t, true, "external")
-		return false
-	end
-	return true
+	return not T.health_changed(t, hp, mx) or T.keep(t, hp, mx, reading)
 end
 
 -- Only undo a maximum we can still identify. A refused reset may be retried
@@ -2160,7 +2164,7 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 		S.reject[h], S.revived[h] = nil, nil
 		if S.melee_target == h then S.melee_target = nil end
 	end
-	local external = reason == "external"
+	local external = reason == "external" or reason == "again" -- again: watched again right away (T.again)
 	local alive = restore and N.exists(h) and not N.is_dead(h)
 	local hp, mx
 	if alive and t.owned_max and reason ~= "revive" then
@@ -2193,12 +2197,8 @@ function T.forget(t: { [string]: any }, restore: boolean, reason: string?)
 		end
 	end
 	if external then
-		T.hold(h, true)
-		T.odd += 1
-		if T.odd <= (if cfg.log_hits then 12 else 1) then
-			log(string.format("someone's health isn't what the mod left: %s of %s, it was %s of %s (hidden %d, %s). Left alone for a moment",
-				tostring(hp), tostring(mx), tostring(t.last_hp), tostring(t.owned_max), t.buffer, t.state))
-		end
+		if reason == "again" then T.clear_pending(h) else T.hold(h, true) end
+		T.say_odd(t, "someone's health isn't what the mod left", hp, mx, if reason == "again" then "Watched from there" else "Left alone for a moment")
 	elseif reason == "disable" or (reason == nil and alive and t.owned_max) then
 		T.hold(h, false)
 	end
@@ -2251,7 +2251,7 @@ function T.try_buffer(h: string, mx: number, hp: number, b: number, old: number?
 	if not N.near(actual, mx + b) then return false, not N.near(actual, priorMax), mx end
 	N.set_health(h, hp + b)
 	local check = N.health(h)
-	if N.max_health(h) ~= actual then return false, true, mx end
+	if not N.near(N.max_health(h), actual) then return false, true, mx end
 	-- (someone with more health than their maximum gets cut down to it)
 	if finite(check) and check > b and check <= hp + b + 1 then return true, false, actual end
 	-- It didn't take. Our maximum comes off again, or nobody could ever kill them.
@@ -2266,7 +2266,10 @@ function T.apply_buffer(t: { [string]: any })
 	local h = t.handle
 	local want = t.buf_want
 	local current = N.health(h)
-	if not T.check_health(t, current) then return end
+	if not T.check_health(t, current) then
+		if S.tracked[h] == t and t.buf_retry_t < 0 then t.buf_retry_t = S.now + 1 end
+		return
+	end
 	local hp = current - t.buffer
 	local mx = t.base_max + t.extra
 	if hp <= 0 then
@@ -2277,7 +2280,7 @@ function T.apply_buffer(t: { [string]: any })
 		if b <= want and b > t.buffer then
 			local accepted, changed, now = T.try_buffer(h, mx, hp, b, t.buffer)
 			if changed then
-				T.forget(t, true, "external")
+				T.again(t)
 				return
 			elseif accepted then
 				t.buffer, t.owned_max = b, now
@@ -2303,16 +2306,17 @@ function T.apply_buffer(t: { [string]: any })
 	end
 end
 
--- Full list: the calm bystander seen longest ago gives their place to the person you aim at or
--- fight. Nobody hurt, falling, fighting or unprotected is let go. away: only someone who isn't near you any more.
-function T.make_room(away: boolean?): boolean
+-- Full list: the calm bystander seen longest ago (or farthest off) gives their place to the person you aim at or
+-- fight. Nobody hurt, falling, fighting or unprotected is let go. away: only someone who wasn't seen since then.
+function T.make_room(away: number?): boolean
 	local old
 	for h, t in S.tracked do
 		if t.state == "watch" and t.wounds == 0 and t.bleed_fast + t.bleed_slow <= 0 and not t.mount
 			and not t.fall_air and not t.rag_lock and not t.unprot and t.broken == "" and t.floor_until <= S.now
 			and t.round2_t <= 0 and S.now >= t.grace_until and h ~= S.melee_target and h ~= Scan.far_h
 			and (t.sore or 0) <= 0 and (t.drip_until or 0) <= S.now
-			and not (away and t.seen_t >= S.now) and (old == nil or t.seen_t < old.seen_t) then
+			and not (away and t.seen_t >= away) and (old == nil or t.seen_t < old.seen_t
+				or (t.seen_t == old.seen_t and (t.off or 0) > (old.off or 0))) then
 			old = t
 		end
 	end
@@ -2346,12 +2350,13 @@ end
 T.hid = 0
 
 function T.track(h: string, first: boolean?)
-	if not cfg.enabled or h == S.player or T.holds[h] or T.cleanup[h] or S.corpse_set[h] then return end
+	if not cfg.enabled or h == S.player or T.cleanup[h] or S.corpse_set[h] or T.holds[h] and not (first and T.unhold(h)) then return end
+	local later = T.later == h -- (T.again: the hidden health waits)
 	local rej = S.reject[h]
 	if rej ~= nil and S.now < rej then return end
 	local existing = S.tracked[h]
 	if not existing and S.count >= K.MAX_TRACKED and not (first and T.make_room()) then return end
-	if C.blocked(h) then
+	if C.blocked(h, first) then
 		if existing then T.forget(existing, true, "zone") end
 		return
 	end
@@ -2373,6 +2378,11 @@ function T.track(h: string, first: boolean?)
 	if Rl.ally(h) and not Rl.fair(h) then
 		log_once("ally", "someone at your side is left alone")
 		S.reject[h] = S.now + (if cfg.kill_anyone and cfg.kill_allies then 0.3 else 5)
+		return
+	end
+	-- Disabled by the game itself: they stay the game's.
+	if S.revived[h] ~= S.now and T.disabled(h) then
+		S.reject[h] = S.now + 3
 		return
 	end
 	if N.is_dead(h) then
@@ -2404,12 +2414,12 @@ function T.track(h: string, first: boolean?)
 	-- deliberate setting. Never guess its base.
 	local add_health = mx <= 1000 and (T.tries[h] or 0) < 2 -- (twice it didn't stay on: they go without)
 	local extra, owned = 0, mx
-	if add_health and cfg.tough_on and chance(cfg.tough_chance) then
+	if add_health and not later and cfg.tough_on and chance(cfg.tough_chance) then
 		extra = math.max(0, math.floor(hp * (rand_range(cfg.tough_min, cfg.tough_max) - 1)))
 		local accepted, changed, now = T.try_buffer(h, mx, hp, extra)
 		owned = now
 		if changed then
-			T.hold(h, true)
+			T.tries[h], S.reject[h] = (T.tries[h] or 0) + 1, S.now + 0.5
 			return
 		elseif accepted then
 			S.stats.tough += 1
@@ -2639,7 +2649,7 @@ function T.track(h: string, first: boolean?)
 	if F.game_out(t) then
 		t.bare, t.own_t = true, S.now -- the game has them out cold already: no hidden health until they're up
 	elseif t.buf_want > 0 then
-		T.apply_buffer(t)
+		if later then t.buf_retry_t = S.now + 2 else T.apply_buffer(t) end
 	end
 	if late > 0 and S.tracked[h] == t then t.last_hp += late end
 end
@@ -2756,7 +2766,7 @@ function T.revive(h: string, t: { [string]: any }?): boolean
 	call("PED::REVIVE_INJURED_PED", "h->", h)
 	if t ~= nil and (t.buffer > 0 or t.extra > 0 or (t.buf_tries or 0) > 0) then
 		if not T.reset_max(t) then
-			T.forget(t, true, "external")
+			T.again(t)
 			return true
 		end
 	end
@@ -2994,10 +3004,11 @@ function H.scale(t: { [string]: any }, hit: { [string]: any }, hp: number): numb
 		end
 	elseif cls == "gun" or cls == "other" then
 		if zone == "head" then
-			return hp -- headshots: the head model decides
+			if not hit.crit then return hp end -- headshots: the head model decides
+			hit.raw = math.max(hit.raw, T.real(t) + 1) -- the game's critical hit is as deadly as the others, no more
 		end
 		local body = (hit.wm or Wp.ONE).body
-		if cls == "other" then
+		if cls == "other" or zone == "head" then
 			mult = 1.0 -- someone else's bullet does what the game gives it, your partner's too
 		elseif zone == "arm" or zone == "leg" then
 			mult = cfg.limb_damage * body
@@ -3119,7 +3130,7 @@ compat.install({
 	rand_range=rand_range, rand_int=rand_int, pick=pick,
 	story=(vise :: any).story,
 	Sv=Sv, Store=Store, K=K, keys=KEY_ORDER, same=same_value, pack=serialize, unpack=deserialize, fresh=fresh,
-	Pd=Pd, UI=UI, input=vise.input,
+	Pd=Pd, UI=UI, input=vise.input, resolve=(vise :: any).native.resolve, version=(vise :: any).version,
 })
 
 -------------------------------------------------------------------------------------------------
@@ -3379,7 +3390,8 @@ end
 Lab.TESTS = { "Death", "Head shot", "Spine", "Legs", "Bleed", "Knockout", "Concussion", "Bat fatal", "Neck",
 	"Seizure", "Arms up", "Frozen", "Critical", "Panic", "Charge", "Lost", "Rocked", "Out on feet", "Gives up",
 	"Wounded", "Head reflex", "Crawl", "Buckle", "Get up", "Fall 5 m", "Fall 8 m", "Fall 12 m", "Fall 25 m",
-	"Sniper head", "Sniper body", "Wall slump", "Cover face", "Brace", "Rubber body", "Rubber head", "Up and down" }
+	"Sniper head", "Sniper body", "Wall slump", "Cover face", "Brace", "Rubber body", "Rubber head", "Up and down",
+	"Disabled" }
 Lab.later = {} :: { { at: number, t: { [string]: any }, n: number } }
 
 -- the head reflex test: three reflexes, a second apart, on someone lying there
@@ -3527,7 +3539,13 @@ function Lab.run_test()
 		return
 	end
 	if t.buffer <= 0 then t.buffer = 1 end
-	if name == "Head shot" then
+	T.own_t = S.now -- the mod's own way, not the game's
+	if name == "Disabled" then
+		if not T.Vd.test(t) then
+			note("Not now. Pick someone who's standing")
+			return
+		end
+	elseif name == "Head shot" then
 		W.head_survivor(t, nil)
 	elseif name == "Up and down" then
 		t.wound_tag, t.head_kill, t.heavy = K.HEAD_BONE, true, true
@@ -3695,7 +3713,7 @@ M.MORE = {
 	["@Arm pushes"] = "Seizures, the head reflex and crawling move arms and legs with small pushes. 'working' means the pushes move the limbs here; 'some: shake' means some people tremble instead.",
 	["@Brutal"] = "Brutal goes past the defaults: every gun hits harder and knocks people down sooner (its values are on the Guns tab), and they hold on longer before they die, with more seizures, crawling and screaming, and more blood (harder on the PC). Loading a preset changes many settings; save yours first with Save as...",
 	["@Standard (defaults)"] = "Resets gameplay to Standard. Your menu key, the menu look and your named saves are kept. To change only body and limb damage, use Standard shot damage on the Shots tab.",
-	["@Finder"] = "'game list' means the game's own list of people nearby works. 'old finder' means it can't be read right now, so the mod looks around you point by point instead. That misses many people.",
+	["@Finder"] = "'game list' means the game's own list of people nearby works. It never names more than 23, so the mod asks the people around you who's near them, too. 'everyone' means a newer VISE names them all at once. 'old finder' means the list can't be read right now, so the mod looks around you point by point. That misses many people.",
 	["@Hidden health"] = "Hidden health keeps people alive while their wound plays out (stumbling, crawling, bleeding). This line says how much people got and if it worked.",
 	["@In your hand"] = "The kind of gun you hold right now (pistol, SMG, rifle, shotgun, sniper or other gun). Its sliders below are the ones in use.",
 	["@Kills"] = "Everyone you kill counts once, also people the mod wasn't watching. In brackets: how many of them died from a shot in the head.",
@@ -3727,8 +3745,9 @@ M.MORE = {
 	fall_on = "New in v7.3. A fall hurts, the higher the worse: broken bones, crying on the ground until they pass out, or out cold at once. Nobody dies on impact; some wake up screaming and die slowly. Water is safe.",
 	fight_on = "Fist fights last longer and every punch gets a reaction: heads snap back, people stagger, get rocked, fall, cough blood, give up or come back for more. Holds end the way they do in the game: choke someone out and they're out.\n**Off:** the game's own fights. Punches, holds and knockouts work as they do without the mod; it only adds the blood.",
 	fist_ko = "Ordinary punches can knock someone out instead of killing them. Near the end the game's own knockout can come too (the yellow hit marker); if it doesn't, the mod does it. A mounted finish has its own fatal chance: set it to 0% to keep those nonfatal too.",
+	game_down = "The game has a state of its own for people who are badly hurt: disabled, on the ground and out of the fight, in the game's own animations. This is how often they go there instead of lying limp the mod's way. With body armor it's more often: at 50% about 9 in 10. Struggle, Reach out and Crawl away don't count for them. Try it with Main > Test > Disabled.",
 	ground_fight = "Someone you tackle, throw or knock down stays there for about 4 seconds, so you can hit them (your attack button). Every hit gives you a little more time, up to 10 seconds. Walk away or take a gun and they get up. Once you are on top, keep using the attack button. It takes about two thirds of the punches a knockout does (Punches min and max), fewer when they're half out already. Then they stay down, even if you move away. While you hold someone, nothing pulls you apart until the knockout. Fight Club controls its own bouts.",
-	guard_on = "The game calls some hits critical: whatever health is left, they cut it to a third, and its headshots kill on the spot. Your settings don't count then and no wound gets to play out. With this on, the mod switches that off for the people it watches, and the game's one-punch knockouts too in a fist fight, until they're nearly out. When someone is let go, it goes back. The line below says if it works here.",
+	guard_on = "The game calls some hits critical: whatever health is left, they cut it to a third, and its headshots kill on the spot. Your settings don't count then and no wound gets to play out. With this on, the mod switches that off for the people it watches, and the game's one-punch knockouts too in a fist fight, until they're nearly out. The badly hurt still get to the game's disabled state (Shots > Disabled state). When someone is let go, it goes back. The line below says if it works here.",
 	guns_anywhere = "Experimental. Some places, like nightclubs, put your weapons away and won't let you pick one. With this on, the mod switches the game's weapon choice back on whenever the game switches it off, and writes that into vise.log. Some places also stop guns deeper inside the game, where a script can't reach: there this does nothing.",
 	guns_on = "Each kind of gun hits in its own way: a pistol is weaker, a sniper rifle much stronger. The sliders below change headshots, body damage, knockdowns and bleeding per gun. 100% is the mod's normal.",
 	head_instant = "The chance the first headshot kills on the spot. The gun in your hand changes it: a sniper's Headshot slider at 250% makes it 2.5 times as likely, one under 100% makes it less likely. Every headshot after that is much more likely to kill: see Headshots to kill. Someone lying on the ground or out cold mostly dies of the first.",
@@ -3739,10 +3758,11 @@ M.MORE = {
 	kill_allies = "The mod leaves your partner and the people in your group alone. They go down and get up the way they do without it. With this and Kill anyone on, the one you aim at or fight can be hurt and die like anyone else.",
 	kill_anyone = "People the game protects can be hurt and die. Some protection can be seen and comes off right away. God mode can't be seen: when a hit of yours takes no health, it comes off then, and that hit counts. Turning this off gives living people their protection back. Be careful. A mission can fail if someone it needs dies.",
 	ko_fist_min = "A knockout takes between this many and Punches max head punches (a body punch counts half, see Body punch counts). Fewer means short fights; more means long brawls. Standard is 10 to 15, Brutal 15 to 22.",
+	late_limbs = "The game lets a body lose limbs until 10 seconds after they died. With this on, that goes on for as long as it lies there. Which weapons cut off what stays the game's choice. The line below says if it works here.",
 	log_hits = "Writes each hit (body part, damage, what happened) into vise.log in the game folder. Turn it on when something looks wrong and send the log with your report.",
 	missions = "The mod gives people hidden health and long reactions. A mission that waits for someone to fall, or puts them in a scene, can get stuck on that. So it rests while a story mission runs, and comes back after it. 'Spare story people' only leaves the people the mission brought alone; a mission can still go wrong then. If the mod seems off, look at the Euphoria line above: it says when it is paused.",
 	menu_pause = "The world slows almost to a stop while the menu (or a box from it) is open, so nobody dies or runs off while you change things. It goes back to normal when you close it.",
-	nearby_on = "The mod watches everyone near you (about 50 m) before you shoot, so they already have their hidden health and the very first shot gets a full reaction. Off: only people you aim at or hit are watched.",
+	nearby_on = "The mod watches everyone within about 100 m before you shoot, up to 80 people, so they already have their hidden health and the very first shot gets a full reaction. People in cars are watched once they get out. Off: only people you aim at or hit are watched.",
 	overkill_damage = "Hits bigger than this always kill at once, the way a shotgun blast up close or a sniper round would. Lower it for more instant deaths.",
 	posture_chance = "A badly hurt brain can make an unconscious body stiffen, arms raised in front of the chest. This sets how often that happens before any seizure.",
 	reflex_force = "How hard the hands and legs move in a head reflex. The mod learns the right strength on the first few; raise it if you hardly see it, lower it if limbs fly around.",
@@ -3969,6 +3989,8 @@ function M.info_text(id: string): string
 		return Scan.finder_text()
 	elseif id == "guard" then
 		return Wp.guard_text()
+	elseif id == "disabled" then
+		return T.Vd.text()
 	elseif id == "credit" then
 		return "Agnar"
 	elseif id == "version" then
@@ -4406,6 +4428,8 @@ local TABS: { { any } } = {
 		Pc("disarm_chance", "Arm hit disarms", "How often a shot in the arm makes them drop their gun.\n**Left:** they hold on.\n**Right:** most drop it."),
 		Pc("body_drop_chance", "Body hit drops", "How often a body shot that won't kill drops them a while.\n**Left:** they stay up.\n**Right:** most drop."),
 		Hd("On the ground"),
+		Pc("game_down", "Disabled state", "How often the badly hurt go to the game's own disabled state.\n**Left:** never.\n**Right:** always."),
+		In("disabled", "Works here"),
 		Tg("downed_writhe", "Struggle", "People on the ground twitch and struggle.\n**On:** they writhe.\n**Off:** they lie still."),
 		Pc("reach_chance", "Reach out", "How often someone on the ground reaches out to you.\n**Left:** never.\n**Right:** often."),
 		Tg("crawl_on", "Crawl away", "Experimental. People on the ground drag themselves away from you.\n**On:** they crawl.\n**Off:** they don't."),
@@ -4499,6 +4523,7 @@ local TABS: { { any } } = {
 		Sl("body_hits_max", "Gut: punches max", 5, 120, 1, "%.0f", "Most body punches before they fold up, coughing blood.\n**Left:** sooner.\n**Right:** later."),
 		Pc("blunt_damage", "Bat damage", "Bat, pipe and club damage. 100% is normal.\n**Left:** less.\n**Right:** normal."),
 		Sl("blade_damage", "Knife damage", 20, 300, 10, "%.0f%%", "Knife damage. 100% is normal.\n**Left:** less.\n**Right:** 3 times.", 100),
+		Tg("stab_down", "Stab on the ground", "With a knife, cleaver or machete you stab whoever lies there, also the dead.\n**On:** you stab.\n**Off:** you mostly stomp."),
 		Tg("fight_stand", "Harder to floor", "Punches don't knock people over so easily.\n**On:** they stay up.\n**Off:** they fall a lot."),
 		Pc("knockdown_chance", "Knockdown", "How often a punch knocks them down for a moment.\n**Left:** rarely.\n**Right:** often."),
 		Pc("fight_back", "Fight back", "How often a hurt person gets up and fights you.\n**Left:** never.\n**Right:** the brave do."),
@@ -4585,7 +4610,10 @@ local TABS: { { any } } = {
 		Hd("Hit spots"),
 		Tg("spot_bleed", "Hit-spot bleeding", "The same spot hit again opens up and bleeds.\n**On:** yes.\n**Off:** no."),
 		Sl("spot_hits", "Hits to open", 1, 10, 1, "%.0f", "Hits on one spot before it opens up.\n**Left:** 1.\n**Right:** 10."),
+		Hd("Bodies"),
 		Tg("corpse_bleed", "Bodies bleed", "Bodies bleed: shots into them, pools under them.\n**On:** they bleed.\n**Off:** they don't."),
+		Tg("late_limbs", "Dismember any time", "How long you can cut up a body.\n**On:** as long as it lies there.\n**Off:** 10 seconds, like the game."),
+		In("compat_limbs", "Works here"),
 		Hd("Blood lab"),
 		Ch("lab_pack", "Pack", PACK_NAMES, nil, "A blood look to try. Pick one, then press Try on target."),
 		Ac("Try on target", Lab.try_pack, "Puts the blood look picked above on the person you aim at."),
@@ -5881,6 +5909,7 @@ C.stand_by(vise.on_tick, beat, release_all)
 
 vise.on_unload(function()
 	pcall(release_all)
+	pcall(C.limbs.stop)
 	if M.paused then
 		M.paused = false
 		call("MISC::SET_TIME_SCALE", "f32->", 1.0)

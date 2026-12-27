@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Loaded by scripts/agiis_euphoria.luau, never as a standalone script.
-local Reactions = { version = "7.6.4" }
+local Reactions = { version = "7.8.0" }
 
 -- No per-game state at module scope. A reload binds fresh state and helpers.
 function Reactions.install(ctx)
@@ -132,7 +132,7 @@ function Reactions.install(ctx)
 				t.max_pending = false -- their maximum can't be taken down: all stays as it was
 				return
 			elseif not undone or not (N.near(now, hp) or N.near(now, math.min(hp, t.base_max))) then
-				T.forget(t, true, "external")
+				T.again(t)
 				return
 			end
 		end
@@ -2889,7 +2889,7 @@ function Reactions.install(ctx)
 	-- The game's critical hits are off for people the mod watches. Next to them with bare hands they're allowed:
 	-- a knockout from behind or in a hold may be one of those.
 	function F.rules(t: { [string]: any })
-		t.rule_next = S.now + 0.3
+		t.rule_next = S.now + (if (t.off or 0) > 20 and not t.near then 1 else 0.3)
 		local near = not S.in_vehicle and ((S.weapon_cls == "fist" and N.dist(t.handle) < (if t.near then 9 else 6))
 			or F.clinched(t))
 		if near == (t.near == true) then
@@ -3844,7 +3844,7 @@ function Reactions.install(ctx)
 			if actual == hp or not N.near(actual, next_hp) then
 				t.mount = nil
 				if actual == hp and T.check_health(t, hp) then return false end
-				if actual ~= nil and actual ~= hp then T.forget(t, true, "external") end
+				if actual ~= nil and actual > t.buffer then t.last_hp = actual end
 				return true
 			end
 			next_hp = actual
@@ -4461,7 +4461,7 @@ function Reactions.install(ctx)
 		if S.now < t.fall_next then
 			return S.now < t.fall_quiet
 		end
-		t.fall_next = S.now + 0.1
+		t.fall_next = S.now + (if (t.off or 0) > 35 and S.now - S.shot_t > 2 then 0.3 else 0.1)
 		local _, _, vz = N.velocity(h)
 		if vz > -4.0 then
 			if t.broken == "leg" and st == "watch" and S.now >= t.leg_next then
@@ -6787,7 +6787,7 @@ function Reactions.install(ctx)
 			return
 		end
 		-- Validate before death, damage records, knockouts and queued heals.
-		if not T.check_health(t, hp) then return end
+		if not T.check_health(t, hp, true) then return end
 		if hp <= 0 then
 			U.died(t)
 			return
@@ -6915,7 +6915,7 @@ function Reactions.install(ctx)
 				end
 				t.last_hp = hp
 			end
-		elseif st ~= "car" and drop > 2 and S.weapon_cls == "gun" and S.now - S.shot_t < 0.6 then
+		elseif st ~= "car" and drop > 2 and (t.struck or (S.weapon_cls == "gun" and S.now - S.shot_t < 0.6)) then
 			-- They only just went down and are shot again: too soon for another reaction, but the wound
 			-- counts. The fall's own damage doesn't: the game has to say it was you.
 			local hit = H.read(t, drop)
@@ -6953,6 +6953,8 @@ function Reactions.install(ctx)
 				if U.worn(t) then
 					return
 				end
+			elseif t.struck then
+				hp = H.scale(t, hit, hp) -- not yours, but it took nearly everything: the hidden part comes back
 			end
 			t.last_hp = hp
 			if rubber then

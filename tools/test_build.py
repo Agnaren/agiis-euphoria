@@ -20,7 +20,7 @@ MAIN = "agiis_euphoria.luau"
 LIB = "lib/agiis_euphoria_reactions.luau"
 COMPAT = "lib/agiis_euphoria_compat.luau"
 SCRIPTS = (MAIN, LIB, COMPAT)
-VERSION = "7.6.4"
+VERSION = "7.8.0"
 LIMIT = 262_144
 
 
@@ -83,7 +83,8 @@ def exercise(scripts: Path, vise: Path | None, packet: dict) -> None:
     # Recreate the mod's local state for each simulated reload. Only the
     # in-memory VISE storage table can survive between boots.
     for suite in ("storage", "health_handoff", "compat", "finisher", "tracking", "animations", "hits",
-                  "files", "reactions", "controller", "standby", "finder", "headwound", "brawl"):
+                  "files", "reactions", "controller", "standby", "finder", "headwound", "brawl", "disabled",
+                  "groundstab", "limbs"):
         scenarios = (ROOT / "tests" / (suite + ".luau")).read_bytes()
         if scenarios.count(marker) != 1:
             sys.exit(f"Missing {suite} test insertion marker")

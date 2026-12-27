@@ -50,6 +50,7 @@ local function start(options)
     replies[ONLY]=function(_,on)p.only=on end
     local a=boot()
     a.cfg.enabled,a.cfg.guard_on,a.cfg.tough_on,a.cfg.log_hits=true,false,false,true
+    a.cfg.game_down=0 -- the game's own disabled state has its own tests
     a.cfg.bleed_on,a.cfg.fx_on=false,false
     for k,v in options or {} do a.cfg[k]=v end
     local s=a.S
