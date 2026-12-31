@@ -65,13 +65,18 @@ local function start()
         callbacks.hud()
         return string.find(table.concat(p.drawn,"\n"),text,1,true)~=nil
     end
-    function p.f1()
+    function p.shortcut()
         local n=p.opens
-        p.keys[F1]=true p.run(2) p.keys[F1]=nil p.run(2)
+        p.keys[0x72]=true p.run(2) p.keys[0x72]=nil p.run(2)
         return p.opens==n+1
     end
     p.run(20)
-    assert(a.S.tracked[h] and p.mx==100200 and p.f1() and p.freed==0)
+    assert(a.cfg.menu_vk==0)
+    a.cfg.menu_vk=F1
+    p.keys[F1]=true p.run(2) p.keys[F1]=nil p.run(2)
+    assert(p.opens==0,"F1 must never open the menu")
+    a.cfg.menu_vk=0x72
+    assert(a.S.tracked[h] and p.mx==100200 and p.shortcut() and p.freed==0)
     return a,p
 end
 
@@ -87,7 +92,7 @@ do
         p.run(4)
         assert(p.freed==i,"Nobody was let go")
         p.run(100)
-        assert(a.S.tracked[h] and p.mx==100200 and p.f1(),"It didn't start again")
+        assert(a.S.tracked[h] and p.mx==100200 and p.shortcut(),"It didn't start again")
         n=p.updates
         p.run(10)
         assert(p.updates-n==10)
@@ -101,7 +106,7 @@ do
     check("The game doesn't stay frozen",p.scale==1 and not a.M.paused)
     check("It says so on the screen",p.shows("Agii's Euphoria stopped because of an error") and p.said("Agii's Euphoria stopped."))
     p.run(200)
-    check("Nobody is touched any more",p.mx==200 and not p.f1() and p.shows("stopped because of an error"))
+    check("Nobody is touched any more",p.mx==200 and not p.shortcut() and p.shows("stopped because of an error"))
     p.run(700)
     check("And the message goes away",not p.shows("stopped because of an error"))
 end
@@ -112,7 +117,7 @@ do
     p.broken=false
     check("An error lets everyone go and is written down once",p.freed==1 and p.mx==200 and p.said("an update failed"))
     p.run(100)
-    check("Then it carries on",a.S.tracked[h]~=nil and p.f1() and not p.shows("error"))
+    check("Then it carries on",a.S.tracked[h]~=nil and p.shortcut() and not p.shows("error"))
     p.broken=true
     p.run(40)
     check("One that keeps coming is on the screen",p.shows("has an error and can't run right now"))
@@ -121,7 +126,7 @@ do
     check("It tries again now and then ("..p.updates-n.." times in 25 seconds)",p.updates-n>=8 and p.updates-n<=12)
     p.broken=false
     p.run(200)
-    check("And works again once the error is gone",a.S.tracked[h]~=nil and p.mx==100200 and p.f1() and not a.C.stalled
+    check("And works again once the error is gone",a.S.tracked[h]~=nil and p.mx==100200 and p.shortcut() and not a.C.stalled
         and not p.shows("can't run right now"))
     local lines=0
     for _,s in p.logs do if string.find(s,"an update failed",1,true) then lines+=1 end end

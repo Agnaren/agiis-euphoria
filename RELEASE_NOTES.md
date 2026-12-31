@@ -9,9 +9,11 @@ is strong again, and a few more people live through a headshot.
 1. Close the game. If you're updating, back up `scripts/.data/agiis_euphoria.json`.
 2. Download **Agiis-Euphoria-v7.6.4.zip** below. Copy **both** `scripts` and `plugins`
    into your game folder. Merge the folders and replace all four matching Agii files.
-3. Start the game and press **F1**. On a controller, hold **R1** and press **D-pad Up**.
+3. Open Pause > Agii's Euphoria. If VISE groups mods, look under VISE Plugins.
+   Use Insert for the VISE overlay or R1 + D-pad Up for the controller menu.
+   Both include named saves, presets, stats and Run test. F1 is disabled.
 
-F1 does nothing? See [what to check](https://github.com/Agnaren/agiis-euphoria#if-f1-does-nothing).
+Menu missing? See [what to check](https://github.com/Agnaren/agiis-euphoria#if-the-menu-is-missing).
 Your settings and saves stay. Where they still have the old numbers, they take the new ones by
 themselves. If you come from 7.5.5 or older and use a preset, load it once more.
 Use **VISE 0.9.0 or newer** with its `scripts/lib` folder. Fight Club VI is optional.

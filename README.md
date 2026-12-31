@@ -57,7 +57,7 @@ fist fight they hit back, get up again and end up out cold or concussed.
 - **Missions and cutscenes:** Agii rests while they run, so they play the way they were made.
 - **Your saves are files:** send one to a friend, or put theirs in the folder.
 
-Want to see it right away? Open **F1 > Main > Test**, pick **Up and down**, **Concussion**,
+Want to see it right away? Open **Insert > Main > Test**, pick **Up and down**, **Concussion**,
 **Rubber body** or **Brace**, aim at someone and choose **Run test**.
 
 ## Fight Club Compatibility
@@ -101,7 +101,7 @@ or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 - **No limits (off by default):** Kill anyone lets you hurt and kill people the game protects, god
   mode too. Turn it off and they get their protection back. Leave it off during missions, because
   a character the mission needs could die. Your partner and your group are only hurt with Allies too on.
-- **In-game menu (F1, or R1 + D-pad Up on a controller):** every setting explained in plain words,
+- **Pause > Agii's Euphoria:** every setting explained in plain words,
   named saves, ready-made setups (Realistic, Cinematic, Brutal), the same settings in a window in
   VISE's own overlay, and every save as a file you can send to a friend.
 
@@ -122,7 +122,9 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
    - `scripts/agiis_euphoria.luau`
    - `scripts/lib/agiis_euphoria_reactions.luau`
    - `scripts/lib/agiis_euphoria_compat.luau`
-3. Start the game and press **F1**. On a controller, hold R1 and press D-pad Up.
+3. Open Pause > Agii's Euphoria. If VISE groups mods, look under VISE Plugins.
+   Use Insert for the VISE overlay or R1 + D-pad Up for the controller menu.
+   Both include named saves, presets, stats and Run test. F1 is disabled.
 
 The GitHub source archives are for developers. The release ZIP includes
 the compiled helper and the install folders. See [README.txt](README.txt)
@@ -132,7 +134,7 @@ for controls, updating and removal.
 
 While a story mission or a cutscene runs, Agii rests. It gives people hidden health and long
 reactions, and a mission that waits for someone to fall can get stuck on that. The **Euphoria**
-row in **F1 > Main** says when it is paused, and it comes back by itself.
+row in **Insert > Main** says when it is paused, and it comes back by itself.
 
 **Main > In missions** has three choices: **Pause the mod** (standard), **Spare story people**
 (only the people the mission brought are left alone) and **Stay on**. In cutscenes it always rests.
@@ -141,10 +143,10 @@ row in **F1 > Main** says when it is paused, and it comes back by itself.
 
 Agii shows **Fight Club compatibility detected** in green for five seconds
 once the character is visible in gameplay and the DLL has loaded. Protection
-starts immediately. Loading screens, character switches and the F1 menu delay
+starts immediately. Loading screens, character switches and the controller menu delay
 the message. If Agii is off or only the file is present, an amber status
 explains why. The green check confirms that Agii enabled protection.
-**F1 > Main** shows **Fight Club** as **Auto**, then **Euphoria** changes
+**Insert > Main** shows **Fight Club** as **Auto**, then **Euphoria** changes
 to **Blood only** near a ring. No compatibility settings are needed.
 The master switch and Blood settings
 still apply. A compatible VISE script also gets one notice on its first request.
@@ -210,7 +212,7 @@ one-way request with no acknowledgement. The built-in venues need no events.
 
 ## Switching Euphoria off and on
 
-**Ctrl+Shift+R** or **F1 > Main > Mod on** lets everyone go, with their own
+**Ctrl+Shift+R** or **Insert > Main > Mod on** lets everyone go, with their own
 health. After switching back on, the people around you are watched again within
 a few seconds.
 
@@ -301,13 +303,15 @@ Pass `--vise "path to your VISE game folder"` to run the installed strict native
 and test menu construction using a temporary copy of the VISE UI kit. This option reads the
 local installation without changing it. The tests cannot verify the actual in-game physics.
 
-## If F1 does nothing
+## If the menu is missing
 
 A few seconds after you're in the game, a message says **Agii's Euphoria is ready** and which button
 opens the menu.
 
-**You see it, but F1 does nothing.** Many laptops need Fn + F1. On a controller, hold R1 and press
-D-pad Up. If the message names another key, that's the one set under **Main > Menu key**.
+**The mod runs but the pause entry is missing.** Check under **VISE Plugins**.
+Install a VISE build with native settings pages and replace both the scripts and
+`plugins/AgiisCompatibility.asi`. The Insert overlay and controller menu also work
+on hosts without native settings pages.
 
 **You see an amber message.** It says what's wrong, like a file that is missing.
 
@@ -347,7 +351,13 @@ builds the game's font for its menus. That happens once.
 - The [native helper](source/native/compat.cpp) is a compiled Windows plugin.
   It checks for Fight Club, reads the venue text file (up to 64 KiB), and sends
   detection data over VISE's local event bus. It never loads the Fight Club DLL,
-  writes to its files, calls game natives or connects to a network.
+  writes to its files or connects to a network.
+- The [Pause menu](source/native/pause_settings.hpp) allocates its rows when selected.
+  On ViSE builds with `on_settings_page_closed`, backing out reads the settings
+  once and releases the rows immediately. Reopening before gameplay resumes
+  shows pending edits. The script applies them on its next tick. Older builds
+  collect and release on resume. If there are too few free rows, use Insert
+  or the controller menu.
 - The helper also [reads and writes your settings files](source/native/settings_files.hpp),
   only in `mods/AgiisEuphoria`. From a file someone sends you it takes nothing but
   numbers and on/off values. Agii then checks each one against the limits in the menu.

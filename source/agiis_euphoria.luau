@@ -23,7 +23,7 @@
 -- v7.6.4: people finish getting up, knives and holds play out, nobody is unkillable, and Brutal's guns are strong again.
 --         CHANGELOG.md has every version.
 --
--- Keys:   F1 opens the menu, on a controller hold R1 and press D-pad Up (change them on the menu's
+-- Keys:   Pause > Agii's Euphoria, or on a controller hold R1 and press D-pad Up (change them on the menu's
 --         first tab). In the menu: arrows move, Enter
 --         picks, Left/Right change a value, Q / E change tab, Space shows more info on rows that
 --         have it, Backspace closes (pad: D-pad, A, X, B, LB/RB).
@@ -46,7 +46,7 @@ local function part(name: string, ok: boolean, lib: any): any
 	if ok and type(lib) == "table" and lib.version == LIB_VERSION and type(lib.install) == "function" then
 		return lib
 	end
-	-- On the screen too: without it nothing of the mod runs, and F1 does nothing.
+	-- On the screen too: without it nothing of the mod runs, and no menu appears.
 	local what = string.format("Agii's Euphoria can't start: scripts/lib/%s.luau is %s.", name,
 		if ok then "from another version" else "missing or damaged")
 	local fix = "Close the game and copy both folders from the zip, scripts and plugins, into the game folder again."
@@ -249,7 +249,7 @@ end
 local DEFAULTS = {
 	enabled = true,
 	missions = 1, -- while a story mission runs: 1 the mod rests, 2 it leaves the story's people alone, 3 it stays on
-	menu_vk = 0x70, -- F1 (a Windows virtual-key code)
+	menu_vk = 0, -- optional shortcut, disabled by default
 	menu_pause = true, -- the world stops while the menu is open
 	menu_draw = 1, -- not used since v7.3.1 (the menu always uses game sprites); kept so older settings load
 	menu_pictures = false, -- the game's own pictures (palms, row bar); off: drawn ones, steadier
@@ -788,10 +788,6 @@ if Store.blocked then
 end
 fresh = not Store.blocked and original == nil and saved_version == nil and kept_settings == 0
 if upgraded and (type(saved_version) ~= "number" or saved_version < 8) then
-	if cfg.menu_vk == 0x76 then
-		cfg.menu_vk = 0x70 -- F7 clashed with a first-person view key: the menu moved to F1
-		renewed_settings += 1
-	end
 	-- v7 makes fist fights long: knockouts set shorter than that move up once (Fights tab to change)
 	local fists = 0
 	if cfg.ko_fist_min < DEFAULTS.ko_fist_min then
@@ -964,6 +960,7 @@ local function deserialize(s: string, mine: boolean?): number
 	local n = 0
 	for k, v in values do
 		if mine or not KEEP_KEYS[k] then
+			if k == "menu_vk" and v == 0x70 then v = 0 end
 			local r = RANGE[k]
 			cfg[k] = if r and type(v) == "number" then math.clamp(v, r[1], r[2]) else v
 			n += 1
@@ -1167,6 +1164,7 @@ local VK_NAMES: { [number]: string } = {
 }
 local function vk_name(vk: number): string
 	vk = math.floor(vk)
+	if vk == 0 then return "Off" end
 	if vk >= 0x70 and vk <= 0x87 then
 		return "F" .. tostring(vk - 0x6F)
 	end
@@ -3700,8 +3698,8 @@ M.MORE = {
 	["@In your hand"] = "The kind of gun you hold right now (pistol, SMG, rifle, shotgun, sniper or other gun). Its sliders below are the ones in use.",
 	["@Kills"] = "Everyone you kill counts once, also people the mod wasn't watching. In brackets: how many of them died from a shot in the head.",
 	["@Made by"] = "Agii's Euphoria is made by Agnar. Thanks for playing!",
-	["@Menu key"] = "F1 opens this menu. To change it: highlight this row, press Enter, then press the key you want. Keys the menu itself uses (arrows, Enter, Space, Q, E, F) can't be picked.",
-	["@Menu keys"] = "Up/Down: pick a row. Left/Right: change it. Enter: switch or press. Q/E: change tab. Space: more info (rows that have it). F1 or Backspace: close.",
+	["@Menu key"] = "Optional shortcut. F1 is reserved. To change it: highlight this row, press Enter, then press the key you want. Keys the menu itself uses (arrows, Enter, Space, Q, E, F) can't be picked.",
+	["@Menu keys"] = "Up/Down: pick a row. Left/Right: change it. Enter: switch or press. Q/E: change tab. Space: more info (rows that have it). Backspace: close.",
 	sn_on = "New in v7.5. A sniper headshot drops them where they stand, limp and silent. A body hit never throws anyone: it puts them down on the spot, gasping, or into a wall or car close behind them, where they slump and sit dying. A leg hit takes the leg for good, an arm hit drops the gun, a heart shot from far off freezes them a moment before they fold. Off: snipers work like the other guns.",
 	sn_kill = "The heavy .50 (Fairview FF-50) always kills. The few who live through the rest are out cold, twitching, and many never wake up.",
 	sn_nofly = "The mod gives a sniper hit no push of its own, and for a few seconds the body can't move faster than a slow step, and a killed body can't turn over backwards, whatever the game does. With Log hits on, vise.log says how fast each would have gone.",
@@ -3859,6 +3857,9 @@ function M.update_capture()
 	if vk == 0x1B then
 		M.capturing = false
 		note("Menu key unchanged: " .. vk_name(cfg.menu_vk))
+	elseif vk == 0x70 then
+		M.capture_armed = false
+		note("F1 is reserved. Pick another key.")
 	elseif M.MENU_VK[vk] then
 		M.capture_armed = false -- pick again once it's let go
 		note(vk_name(vk) .. " moves around the menu; pick another key")
@@ -3876,7 +3877,7 @@ function M.update_capture()
 	M.open_page()
 end
 
-M.NO_KIT = "The menu can't open: VISE's scripts/lib/ui_kit.luau is missing or damaged. Install VISE again."
+M.NO_KIT = "Controller menu unavailable: VISE's scripts/lib/ui_kit.luau is missing or damaged. Install VISE again."
 function M.toggle()
 	if M.sub ~= nil and UI ~= nil and UI.is_open(M.sub) then
 		-- a box from the menu is open: the menu key closes it (and the menu stays closed)
@@ -4734,9 +4735,10 @@ for key, bounds in RANGE do
 		log("settings: limited " .. key .. " to its menu range")
 	end
 end
-if cfg.menu_vk < 0 or cfg.menu_vk > 255 or cfg.menu_vk % 1 ~= 0 then
+if cfg.menu_vk == 0x70 or (upgraded and (tonumber(saved_version) or 0) < 8 and cfg.menu_vk == 0x76)
+	or cfg.menu_vk < 0 or cfg.menu_vk > 255 or cfg.menu_vk % 1 ~= 0 then
 	cfg.menu_vk = DEFAULTS.menu_vk
-	log("settings: invalid menu key, using F1")
+	log("settings: menu shortcut disabled")
 end
 
 -- a setting as the menu shows it (sliders: on the slider's steps)
@@ -4779,6 +4781,50 @@ function M.set_from_ui(spec: { [string]: any }, v: any)
 	pending_save = true
 	-- A held direction updates the same line. No queue or log entry per step.
 	note(label .. "  " .. display, if value == false then "off" else "green", true)
+end
+
+-- The ASI builds its native Pause page from these same specs at package time.
+-- Exchange displayed values, so percentages and non-sequential choices round-trip.
+do
+	local events = (vise :: any).events
+	local rows = {}
+	for _, tab in TABS do
+		for _, spec in tab[2] do
+			if spec.key then rows[spec.key] = spec end
+		end
+	end
+	local dirty = true
+	local function receive(changes)
+		if type(changes) ~= "table" then return end
+		dirty = true
+		if next(changes) then log("Pause edits received") end
+		for key, value in changes do
+			local spec = rows[key]
+			if not spec or type(value) ~= "number" or value ~= value then continue end
+			if spec.k == "t" and (value == 0 or value == 1) then
+				M.set_from_ui(spec, value == 1)
+			elseif spec.k == "c" and value % 1 == 0 and value >= 0 and value < #spec.options then
+				M.set_from_ui(spec, value + 1)
+			elseif spec.k == "s" and value >= spec.lo - 0.0001 and value <= spec.hi + 0.0001 then
+				local n = math.floor((value - spec.lo) / spec.step + 0.5)
+				M.set_from_ui(spec, math.clamp(spec.lo + n * spec.step, spec.lo, spec.hi))
+			end
+		end
+	end
+	if events and events.on and events.emit then
+		pcall(events.on, "agiis_euphoria.pause.edit.v1", receive)
+	end
+	function M.sync_pause()
+		if not events or not events.emit or not (dirty or (pending_save and S.real >= retry_save_at)) then return end
+		dirty = false
+		local values = {}
+		for key, spec in rows do
+			values[key] = if spec.k == "s" then M.ui_value(spec)
+				elseif spec.k == "c" then M.choice_index(spec) - 1
+				elseif cfg[key] then 1 else 0
+		end
+		pcall(events.emit, "agiis_euphoria.pause.state.v1", values)
+	end
 end
 
 function M.make_row(spec: { [string]: any }): any
@@ -5376,7 +5422,7 @@ function Pd.row(spec: { [string]: any }, id: string)
 		vise.ui.text(label .. ": " .. M.info_text(spec.id))
 	elseif k == "a" then
 		if spec.fn == M.start_capture then
-			vise.ui.text(label .. ": " .. vk_name(cfg.menu_vk) .. " (change it in the F1 menu)")
+			vise.ui.text(label .. ": " .. vk_name(cfg.menu_vk) .. " (controller menu)")
 		elseif vise.ui.button(label .. "##" .. id) == true then
 			if spec.now then
 				spec.fn()
@@ -5396,7 +5442,7 @@ function Pd.row(spec: { [string]: any }, id: string)
 		local v = if whole then vise.ui.slider_int(label .. "##" .. id, math.floor(old + 0.5), spec.lo, spec.hi)
 			else vise.ui.slider_float(label .. "##" .. id, old, spec.lo, spec.hi)
 		if type(v) == "number" then
-			-- the same steps as the F1 menu's slider (counted from its lowest value)
+			-- the same steps as the controller menu's slider (counted from its lowest value)
 			v = math.clamp(math.floor((v - spec.lo) / spec.step + 0.5) * spec.step + spec.lo, spec.lo, spec.hi)
 			if math.abs(v - old) > 1e-6 then
 				M.set_from_ui(spec, v)
@@ -5462,11 +5508,11 @@ Pd.OWN = {
 		Pd.fold_all(true)
 	end },
 	{ k = "t", key = "vise_menu", label = "Show this window",
-		desc = "Off: VISE's overlay shows no Agii's Euphoria window.\nThe F1 menu brings it back: Main > In VISE menu." },
+		desc = "Off: VISE's overlay shows no Agii's Euphoria window.\nPause > Agii's Euphoria brings it back: Main > In VISE menu." },
 	{ k = "h", label = "Opening it" },
 	{ k = "x", lines = { "VISE's overlay holds this window, so VISE's own key opens and closes it:",
 		"Insert as standard. That key belongs to VISE, so this script can't change it.",
-		"The F1 menu has every setting too, and its key can be changed: Main > Menu key." } },
+		"Pause > Agii's Euphoria also has the gameplay settings." } },
 	{ k = "h", label = "About" },
 	{ k = "i", id = "version", label = "Version" },
 	{ k = "i", id = "credit", label = "Made by" },
@@ -5733,7 +5779,7 @@ local function beat(dt: number?)
 	elseif M.in_kb then
 		M.key_was_down = cfg.menu_vk > 0 and key_is_down(cfg.menu_vk)
 	else
-		local key_down = cfg.menu_vk > 0 and key_is_down(cfg.menu_vk)
+		local key_down = cfg.menu_vk > 0 and cfg.menu_vk ~= 0x70 and key_is_down(cfg.menu_vk)
 		if key_down and not M.key_was_down then
 			M.toggle()
 		end
@@ -5793,6 +5839,7 @@ local function beat(dt: number?)
 		M.update_pause()
 	end
 
+	M.sync_pause()
 	if S.real >= retry_save_at then
 		if pending_save then
 			flush_settings(false)
@@ -5812,7 +5859,7 @@ local function beat(dt: number?)
 
 	if S.player and not M.announced then
 		M.announced = true
-		local keys = vk_name(cfg.menu_vk) .. Pd.text()
+		local keys = "Pause > Agii's Euphoria" .. Pd.text()
 		log(string.format("Agii's Euphoria v%s by Agnar ready (menu: %s, Ctrl+Shift+R on/off, Ctrl+Shift+T test)", VERSION, keys))
 		C.hello(keys, if UI == nil then M.NO_KIT else nil)
 		if upgraded and not pending_save and not save_failed then

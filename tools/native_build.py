@@ -33,9 +33,10 @@ def compile_detector(stage: Path):
     if not compiler:
         sys.exit("Cannot find cl.exe in the x64 build environment.")
     args = [compiler, "/nologo", "/std:c++17", "/permissive-", "/MT", "/O2", "/W4", "/WX", "/utf-8",
-            "/EHsc", "/I" + str(ROOT / "third_party/vise")]
+            "/EHsc", "/I" + str(stage), "/I" + str(ROOT / "third_party/vise")]
     (stage / "plugins").mkdir(exist_ok=True)
     for source, target, flags in [("source/native/compat.cpp", PLUGIN, ["/LD"]),
+                                  ("tests/pause_host.cpp", "pause_host.exe", []),
                                   ("tests/detector_host.cpp", "host.exe", [])]:
         subprocess.run([*args, *flags, ROOT / source, "/Fe:" + target, "/link", "/INCREMENTAL:NO"],
                        check=True, cwd=stage, env=env)
@@ -162,6 +163,7 @@ def test_files(stage: Path):
 
 
 def test_detector(stage: Path, vise: Path | None):
+    subprocess.run([stage / "pause_host.exe"], cwd=stage, check=True, timeout=10)
     def read(*mode):
         packet = json.loads(subprocess.check_output([stage / "host.exe", *mode], cwd=stage, timeout=10))
         assert packet.pop("files", None) is (None if mode else True), "The packet says whether files work"

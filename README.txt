@@ -21,7 +21,9 @@ Fight Club VI is optional.
    scripts/lib/agiis_euphoria_compat.luau
    plugins/AgiisCompatibility.asi
 
-3. Start the game and press F1. On a controller, hold R1 and press D-pad Up.
+3. Open Pause > Agii's Euphoria. If VISE groups mods, look under VISE Plugins.
+   Use Insert for the VISE overlay or R1 + D-pad Up for the controller menu.
+   Both include named saves, presets, stats and Run test. F1 is disabled.
 
 The two libraries are required even if you do not use Fight Club.
 AgiisCompatibility.asi detects Fight Club and keeps your saves as files.
@@ -30,8 +32,10 @@ Leave the VISE file size limit alone.
 
 CONTROLS
 
-F1 opens the menu. On a controller, hold R1 and press D-pad Up. You can pick
-another key or other buttons in Main: Menu key, Pad: hold and Pad: press.
+Pause > Agii's Euphoria uses the game's settings controls. Changes save automatically.
+Main > In VISE menu turns the Insert overlay on or off.
+For the controller menu, hold R1 and press D-pad Up. In that menu, Main lets
+you change the buttons and choose an optional keyboard shortcut.
 Use the arrow keys or D-pad to move. Press Enter or A to choose.
 Use Q and E or the shoulder buttons to change tabs. Space shows more
 information where available. Backspace or B closes the menu.
@@ -115,7 +119,7 @@ ALSO INCLUDED FROM 7.6.0
 
 TRY IT
 
-In free roam, aim at someone, open F1 > Main, pick a reaction under Test and
+In free roam, aim at someone, open Insert > Main, pick a reaction under Test and
 select Run test.
 
 - Up and down. Shot in the head, up again, down again, until they can't.
@@ -180,7 +184,7 @@ ALSO INCLUDED FROM 7.5.4
 
 ALSO INCLUDED FROM 7.5.3
 
-- Near a Fight Club ring, open F1 > Main. Look for Blood only and the name
+- Near a Fight Club ring, open Insert > Main. Look for Blood only and the name
   of the venue. Agii can add facial blood and drops. Fight Club controls
   the health bar, knockdowns and recovery. Leave the area for normal play.
 - A green confirmation appears after your character loads. An amber notice
@@ -223,14 +227,14 @@ CONFLICTS
 
 TROUBLESHOOTING
 
-If the mod seems off, look at the Euphoria row in F1 > Main. It says Paused
+If the mod seems off, look at the Euphoria row in Insert > Main. It says Paused
 during missions and cutscenes. If it says that while you just walk around, set
 Main > In missions to Stay on and let us know.
 
-If F1 does nothing, look for the message "Agii's Euphoria is ready" a few
+If the menu is missing, look for the message "Agii's Euphoria is ready" a few
 seconds after you're in the game.
-- You see it: the mod runs. Many laptops need Fn + F1. On a controller, hold R1
-  and press D-pad Up. If it names another key, that's the one set in Main.
+- You see it but the pause entry is missing: check under VISE Plugins. Use a
+  VISE build with native settings pages and update plugins/AgiisCompatibility.asi.
 - You see an amber message: it says what's wrong, like a file that is missing.
 - You see nothing: the mod isn't running. Close the game and check these.
   1. vise_core.dll is in the game folder and vise-luau.asi in its plugins
