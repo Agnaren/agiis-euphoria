@@ -40,6 +40,20 @@ local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
 end
 
+local toastWarning = false
+local function toast(message: string, seconds: number): boolean
+	local ui = (vise :: any).gameui
+	if ui and type(ui.notice) == "function" then
+		local ok, id = pcall(ui.notice, "toast", "", message, nil, seconds)
+		if ok and type(id) == "number" then return true end
+	end
+	if not toastWarning then
+		toastWarning = true
+		log("VISE toast unavailable or rejected")
+	end
+	return false
+end
+
 -- Load all parts before registering callbacks or changing settings. The script name
 -- stays the same so VISE keeps the existing storage and presets.
 local function part(name: string, ok: boolean, lib: any): any
@@ -54,16 +68,15 @@ local function part(name: string, ok: boolean, lib: any): any
 	if not ok then
 		log(tostring(lib))
 	end
-	local frames = 12000
-	vise.ui.on_hud(function()
-		if frames > 0 and vise.native.available() then
-			frames -= 1
-			pcall(function()
-				vise.ui.draw_rect(40, 40, 860, 72, 0.12, 0.08, 0.05, 0.96, 6)
-				vise.ui.draw_text(58, 52, what, 1, 0.8, 0.45, 1)
-				vise.ui.draw_text(58, 78, fix, 1, 1, 1, 1)
-			end)
-		end
+	-- The game UI may still be starting when a library fails to load.
+	local attempts, retry = 0, 0
+	vise.on_tick(function(dt)
+		if attempts >= 10 or not vise.native.available() then return end
+		retry -= dt or 0
+		if retry > 0 then return end
+		attempts += 1
+		retry = 1
+		if toast(what .. " " .. fix, 15) then attempts = 10 end
 	end)
 	return nil
 end
@@ -1228,8 +1241,6 @@ local S: { [string]: any } = {
 	force_note = "-",
 	test_requested = false,
 	logged = {},
-	note_text = "",
-	note_until = 0.0,
 	pushes = {},
 	corpses = {},
 	corpse_set = {}, -- handle -> true for bodies in the list
@@ -1259,11 +1270,10 @@ local W: Methods, B: Methods, F: Methods, U: Methods, Fx: Methods = {}, {}, {}, 
 local Pn: Methods, M: Methods, Rx: Methods, Fl: Methods, Rl: Methods, Nl: Methods, Pd: Methods = {}, {}, {}, {}, {}, {}, {}
 
 -- a short message on screen (and in the log)
-local function note(msg: string, tone: string?, quiet: boolean?)
-	S.note_text = msg
-	S.note_tone = tone
-	S.note_until = S.real + (if quiet then 2.3 else 3.5)
-	if not quiet then log(msg) end
+local function note(msg: string, seconds: number?)
+	S.pending_setting = nil
+	log(msg)
+	toast(msg, seconds or 3.5)
 end
 
 local function flush_settings(manual: boolean)
@@ -3113,7 +3123,7 @@ reactions.install({
 	storage = vise.storage, perf = (vise :: any).perf, vector_ok = vector_ok, anim = (vise :: any).anim,
 })
 compat.install({
-	C=C, S=S, cfg=cfg, T=T, N=N, B=B, Scan=Scan, M=M, gameui=(vise :: any).gameui,
+	C=C, S=S, cfg=cfg, T=T, N=N, B=B, Scan=Scan, M=M,
 	call=call, valid=valid, log=log, log_once=log_once, note=note, events=(vise :: any).events, memory=(vise :: any).memory,
 	H=H, W=W, F=F, P=P, U=U, Rl=Rl, Nl=Nl, Wp=Wp, Fx=Fx, Rx=Rx, BONE_ZONE=BONE_ZONE, rand=rand, chance=chance,
 	rand_range=rand_range, rand_int=rand_int, pick=pick,
@@ -3839,6 +3849,7 @@ function M.start_capture()
 	M.capturing = true
 	M.capture_armed = false
 	M.capture_until = S.real + 10
+	note("Press a new menu key (Esc keeps " .. vk_name(cfg.menu_vk) .. ")", 10)
 end
 
 function M.update_capture()
@@ -4007,7 +4018,7 @@ end
 function M.after_load(msg: string)
 	pending_save = true
 	M.sync_rows()
-	note(msg, if cfg.enabled then "green" else "off")
+	note(msg)
 end
 
 function M.preset_message(name: string): string
@@ -4777,8 +4788,9 @@ function M.set_from_ui(spec: { [string]: any }, v: any)
 	if cfg[spec.key] == value then return end
 	cfg[spec.key] = value
 	pending_save = true
-	-- A held direction updates the same line. No queue or log entry per step.
-	note(label .. "  " .. display, if value == false then "off" else "green", true)
+	-- Send just the final value when a direction is held.
+	S.pending_setting = label .. "  " .. display
+	S.setting_due = S.real + 0.25
 end
 
 function M.make_row(spec: { [string]: any }): any
@@ -4909,89 +4921,8 @@ function M.refresh_info()
 	end
 end
 
--- Use the menu's in-game sprites. The VISE overlay can start several seconds
--- later, or be unavailable. Keep short setting feedback separate from the
--- compatibility popup so scrolling a slider cannot overwrite a detection.
-M.notice_colors = {
-	green = { ink = { 108, 255, 160, 1 }, bg = { 4, 36, 24, 0.96 } },
-	off = { ink = { 255, 204, 115, 1 }, bg = { 43, 30, 17, 0.96 } },
-	info = { ink = { 255, 197, 221, 1 }, bg = { 38, 19, 39, 0.96 } },
-}
-
-function M.can_draw_popup(): boolean
-	if M.notice_hud and not M.notice_error and UI.draw.backend() == "game" then return true end
-	if type(vise.ui.draw_text) ~= "function" or type(vise.ui.draw_rect) ~= "function"
-		or type(vise.ui.viewport_size) ~= "function" then return false end
-	local ok, available = pcall(vise.ui.available)
-	return not ok or available == true
-end
-
-function M.notice_text(): string?
-	local active = S.real < S.note_until and S.note_text ~= ""
-	if M.capturing then
-		local hint = "Press a new menu key (Esc keeps " .. vk_name(cfg.menu_vk) .. ")"
-		return if active then hint .. "   -   " .. S.note_text else hint
-	end
-	return if active then S.note_text else nil
-end
-
-function M.draw_notices(in_menu: boolean)
-	local draw = UI.draw
-	local text = M.notice_text()
-	local popup = S.compat_popup
-	if not text and (in_menu or not popup or not popup.visible) then return end
-	local sw = draw.width()
-	if text then
-		-- Fit the header above the tabs, including compact density.
-		local g = UI.look.page
-		local h = if in_menu then math.min(42, g.tab_y - 16) else 48
-		local y = if in_menu then math.max(6, g.title_cap_top + (g.title_cap - h) / 2) else 38
-		local color = M.notice_colors[S.note_tone or "info"]
-		local cap = if in_menu then 17 else 20
-		local size = draw.cap_size(cap, "bold")
-		local limit = sw * 0.65
-		local w = math.min(limit, draw.measure(text, size, "bold")) + 40
-		local x = sw - w - 36
-		draw.rect(x, y, w, h, color.bg)
-		draw.rect(x, y, 4, h, color.ink)
-		draw.text(text, x + 21, y + (h - cap) * 0.5, { face = "bold", size = size,
-			capline = true, color = color.ink, max_width = limit })
-	end
-	if not in_menu and popup and popup.visible then
-		local color = M.notice_colors[popup.tone]
-		local title = draw.cap_size(24, "bold")
-		local body = draw.cap_size(16, "plain")
-		local limit = sw * 0.85 - 94
-		local w = math.min(limit, math.max(draw.measure(popup.title, title, "bold"),
-			draw.measure(popup.detail, body, "plain"))) + 94
-		local x, y = (sw - w) / 2, draw.height() * 0.12
-		draw.rect(x, y, w, 94, color.bg)
-		draw.rect(x, y, 5, 94, color.ink)
-		if popup.tone == "green" then
-			draw.line(x+23, y+46, x+33, y+56, 4, color.ink)
-			draw.line(x+33, y+56, x+52, y+35, 4, color.ink)
-		else
-			draw.rect(x+34, y+32, 5, 19, color.ink)
-			draw.rect(x+34, y+56, 5, 5, color.ink)
-		end
-		draw.text(popup.title, x+68, y+19, { face="bold", size=title, color=color.ink, capline=true, max_width=limit })
-		draw.text(popup.detail, x+68, y+57, { face="plain", size=body, color=color.ink, capline=true, max_width=limit })
-	end
-	M.notice_frame = S.real
-end
-
-function M.paint_notices(in_menu: boolean)
-	if M.notice_error or not M.notice_hud or UI.draw.backend() ~= "game" then return end
-	local ok, err = pcall(M.draw_notices, in_menu)
-	if not ok then
-		M.notice_error = true
-		log("Using overlay notifications after a drawing error: " .. tostring(err))
-	end
-end
-
--- The kit draws one sprite per letter and stops at 360. While a popup is
--- visible, leave space for the controller hints drawn after the detail.
-function M.notice_detail(body: string, used: number): string
+-- Reserve sprite space for the controller hints after the detail.
+function M.fit_detail(body: string, used: number): string
 	local room = 338 - used
 	if room >= #body or room >= #string.gsub(body, "[%s*]", "") then return body end
 	local first = string.match(body, "^[^\n]+") or ""
@@ -5100,7 +5031,6 @@ function M.patch_parts()
 	end)
 	guard("tabs", function(names: { string }, chosen: number, scroll: number): number
 		-- The page paints its backdrop over ordinary HUD pieces.
-		M.paint_notices(true)
 		local size = draw.cap_size(G.tab_cap, "condensed")
 		local xs, ws = {}, {}
 		local x = 0
@@ -5183,11 +5113,8 @@ function M.patch_parts()
 	if type(parts.body) == "function" then
 		guard("page_detail", function(d: any, x: number)
 			if d.body ~= nil then
-				local body = tostring(d.body)
-				if M.notice_frame == S.real then
-					body = M.notice_detail(body, draw.count())
-					if body == "" then return end
-				end
+				local body = M.fit_detail(tostring(d.body), draw.count())
+				if body == "" then return end
 				draw.rect(x, G.rule_y, G.rule_solid, G.rule_h, C.pink)
 				parts.body(body, x, G.body_cap_top, math.min(G.detail_w, draw.width() - G.body_right - x))
 			end
@@ -5257,13 +5184,6 @@ if UI ~= nil then
 	M.patch_parts()
 	M.apply_density()
 	M.apply_look()
-	if type(UI.hud) == "function" and type(UI.draw) == "table" and type(UI.draw.backend) == "function" then
-		M.notice_hud = UI.hud(function()
-			if not (M.page and UI.is_open(M.page)) and not (M.sub and UI.is_open(M.sub)) then
-				M.paint_notices(false)
-			end
-		end)
-	end
 	local ok, err = pcall(function()
 		local tabs = {}
 		for i, tab in TABS do
@@ -5706,6 +5626,10 @@ end
 local function beat(dt: number?)
 	local step = if type(dt) == "number" and dt > 0 then math.min(dt, 0.5) else (1 / 60)
 	S.real += step
+	if S.pending_setting and S.real >= S.setting_due then
+		toast(S.pending_setting, 2.3)
+		S.pending_setting = nil
+	end
 	rng_state = bit32.bxor(rng_state, math.floor(S.real * 1000) % 65536 + 1)
 	local natives = vise.native.available()
 
@@ -5748,7 +5672,7 @@ local function beat(dt: number?)
 		if vise.input.just_pressed("R") and vise.input.is_down("CTRL") and vise.input.is_down("SHIFT") then
 			cfg.enabled = not cfg.enabled
 			pending_save = true
-			note(if cfg.enabled then "Agii's Euphoria ON" else "Agii's Euphoria OFF", if cfg.enabled then "green" else "off")
+			note(if cfg.enabled then "Agii's Euphoria ON" else "Agii's Euphoria OFF")
 		end
 	end
 
@@ -5812,7 +5736,7 @@ local function beat(dt: number?)
 
 	if S.player and not M.announced then
 		M.announced = true
-		local keys = vk_name(cfg.menu_vk) .. Pd.text()
+		local keys = if cfg.menu_vk > 0 then vk_name(cfg.menu_vk) .. Pd.text() else Pd.text(true)
 		log(string.format("Agii's Euphoria v%s by Agnar ready (menu: %s, Ctrl+Shift+R on/off, Ctrl+Shift+T test)", VERSION, keys))
 		C.hello(keys, if UI == nil then M.NO_KIT else nil)
 		if upgraded and not pending_save and not save_failed then
@@ -5886,10 +5810,6 @@ vise.on_unload(function()
 		call("MISC::SET_TIME_SCALE", "f32->", 1.0)
 	end
 	if UI ~= nil then
-		if M.notice_hud then
-			pcall(M.notice_hud.remove, M.notice_hud)
-			M.notice_hud = nil
-		end
 		if M.sub ~= nil then
 			M.no_reopen = true
 			pcall(UI.unfocus, M.sub)
@@ -5912,46 +5832,5 @@ vise.on_unload(function()
 		log("storage restore still incomplete at unload")
 	elseif pending_save and not save_settings() then
 		log("settings not saved at unload")
-	end
-end)
-
--------------------------------------------------------------------------------------------------
--- On screen: picking the menu key, and short messages
--------------------------------------------------------------------------------------------------
-vise.ui.on_hud(function()
-	if M.notice_frame == S.real or (M.notice_hud and not M.notice_error and not C.stalled and UI.draw.backend() == "game") then
-		return
-	end
-	local text = M.notice_text()
-	local popup = S.compat_popup
-	if not text and not (popup and popup.visible) then return end
-	local okv, va, vb = pcall(vise.ui.viewport_size)
-	if not okv then
-		return
-	end
-	local vw: number?, vh: number? = nil, nil
-	if type(va) == "number" and type(vb) == "number" then
-		vw, vh = va, vb
-	elseif type(va) == "table" then
-		vw = tonumber(va.w or va.width or va.x or va[1])
-		vh = tonumber(va.h or va.height or va.y or va[2])
-	end
-	if type(vw) ~= "number" or type(vh) ~= "number" then
-		return
-	end
-	local function line(msg: string, y: number, tone: string?)
-		local color = M.notice_colors[tone or "info"]
-		local ink, bg = color.ink, color.bg
-		local okm, tw, th = pcall(vise.ui.measure_text, msg)
-		tw = if okm and type(tw) == "number" then tw else #msg * 7
-		th = if okm and type(th) == "number" then th else 16
-		local x = ((vw :: number) - tw) / 2
-		vise.ui.draw_rect(x - 18, y - 10, tw + 36, th + 20, bg[1]/255, bg[2]/255, bg[3]/255, bg[4], 6)
-		vise.ui.draw_rect(x - 18, y - 10, 4, th + 20, ink[1]/255, ink[2]/255, ink[3]/255, 1, 2)
-		vise.ui.draw_text(x, y, msg, ink[1]/255, ink[2]/255, ink[3]/255, 1)
-	end
-	if text then line(text, vh * 0.045, S.note_tone) end
-	if popup and popup.visible and not M.open then
-		line(popup.title .. "\n" .. popup.detail, vh * 0.12, popup.tone)
 	end
 end)

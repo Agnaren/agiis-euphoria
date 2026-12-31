@@ -49,8 +49,10 @@ local function start(x,y,z,seed,packet)
     replies["PED::SET_PED_MAX_HEALTH"]=replies["ENTITY::SET_ENTITY_MAX_HEALTH"]
     replies["ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND"]=function() return 1 end
     p.toasts={}
-    vise.gameui={hud=function(kind,title,message)
-        assert(kind==11 and title=="Agii's Euphoria")
+    vise.gameui={notice=function(kind,title,message,picture,seconds)
+        assert(kind=="toast" and title=="" and picture==nil)
+        callbacks.lastNote=message
+        if seconds~=5 then return 1 end -- count compatibility announcements separately
         table.insert(p.toasts,message)
         return #p.toasts
     end}
@@ -201,7 +203,7 @@ do
     tick()
     vise.input.is_down,vise.input.just_pressed=no,no
     check("Re-enable in the ring shows blood only without replaying an old hit",a.cfg.enabled
-        and a.S.note_text=="The Cage - Euphoria blood only" and a.C.info("compat_state")=="Blood only"
+        and callbacks.lastNote=="The Cage - Euphoria blood only" and a.C.info("compat_state")=="Blood only"
         and not calls["PED::APPLY_PED_DAMAGE_PACK"] and p.hp==192 and p.mx==960 and onlyVisualCalls())
     p.hp=181
     tick()
@@ -331,9 +333,9 @@ do
 end
 do
     local a,p=start(-1169,1236,4)
-    vise.gameui.hud=function() error("no HUD") end
+    vise.gameui.notice=function() error("no HUD") end
     tick(15)
-    check("Overlay notification survives game HUD failure",a.S.note_text=="Agii: Fight Club compatibility detected - Agii's Euphoria  -  Ring protection enabled"
+    check("Missing toasts do not interrupt protection",not callbacks.hud and #p.toasts==0
         and a.C.mode=="blood" and onlyVisualCalls())
 end
 do
@@ -373,62 +375,47 @@ do
         and p.toasts[2]=="mission compatibility detected - Agii's Euphoria is ready")
 end
 
--- Exercise the green text fallback when there is no UI kit in the host.
-local function overlay(p)
-    p.text={}
-    vise.ui.available=function() return true end
-    vise.ui.viewport_size=function() return 1920,1080 end
-    vise.ui.measure_text=function(s) return #s*7,32 end
-    vise.ui.draw_rect=function() end
-    vise.ui.draw_text=function(x,y,s,r,g,b,a) table.insert(p.text,{s=s,r=r,g=g,b=b,a=a}) end
+local function hasToast(p,i,text)
+    return p.toasts[i] and string.find(p.toasts[i],text,1,true)~=nil
 end
 do
     local a,p=start(-1169,1236,4)
-    overlay(p)
     p.loading=true
     tick(55)
-    check("A player handle during loading never spends the notice",not a.S.compat_popup and #p.toasts==0)
+    check("A player handle during loading never spends the notice",#p.toasts==0)
     check("Ring protection is immediate while the message waits",a.C.mode=="blood" and noHealthWrites() and onlyVisualCalls())
     p.loading,p.character=false,0
     tick(18)
-    check("Wait for a story character",not a.S.compat_popup)
+    check("Wait for a story character",#p.toasts==0)
     p.character,p.black=101,true
     tick(18)
-    check("Wait through a black screen",not a.S.compat_popup)
+    check("Wait through a black screen",#p.toasts==0)
     p.black,p.switching=false,true
     tick(18)
-    check("Wait through character switching",not a.S.compat_popup)
+    check("Wait through character switching",#p.toasts==0)
     p.switching,p.camera=false,false
     tick(18)
-    check("Do not announce during a non-gameplay camera",not a.S.compat_popup)
+    check("Do not announce during a non-gameplay camera",#p.toasts==0)
     p.camera,p.playerKnown=true,false
     tick(20)
-    check("Wait for readable player coordinates",not a.S.compat_popup)
+    check("Wait for readable player coordinates",#p.toasts==0)
     p.playerKnown=true
     tick(9)
     p.character=202
     tick(9)
-    check("Switching the active character restarts the settling period",not a.S.compat_popup)
+    check("Switching the active character restarts the settling period",#p.toasts==0)
     a.M.open=true
     tick(30)
-    check("The F1 menu cannot consume a queued compatibility popup",not a.S.compat_popup)
+    check("The F1 menu cannot consume a queued compatibility popup",#p.toasts==0)
     a.M.open=false
     tick(16)
-    local banner=a.S.compat_popup
-    check("A playable character gets a five-second confirmation",banner and banner.visible and banner.left>4
-        and banner.title=="Fight Club compatibility detected" and banner.tone=="green" and #p.toasts==0)
-    callbacks.hud()
-    local message=p.text[#p.text]
-    check("Both lines use green, including the enabled status",string.find(message.s,banner.title,1,true)
-        and string.find(message.s,"Ring protection enabled",1,true) and message.g>message.r and message.g>message.b)
+    check("A playable character gets a five-second confirmation",hasToast(p,1,"Ring protection enabled"))
     p.black=true
     tick(45)
-    check("A later fade hides the popup and pauses its time",a.S.compat_popup==banner and not banner.visible and banner.left>3)
     p.black=false
     tick(17)
-    check("The original notice resumes after the fade",a.S.compat_popup==banner and banner.visible)
     for _=1,15 do callbacks[detector](installed) tick(6) end
-    check("Repeated detector events cannot restart the popup",not a.S.compat_popup and #p.toasts==0)
+    check("Fades and repeated detector events cannot restart the toast",#p.toasts==1)
     table.clear(calls)
     tick(5)
     check("No extra camera or character checks while idle",not calls["CAMERA::IS_GAMEPLAY_CAM_RENDERING"]
@@ -436,59 +423,47 @@ do
 end
 do
     local a,p=start(-1169,1236,4,nil,{installed=true,loaded=false,venues=detectorRows})
-    overlay(p)
     tick(18)
-    check("A DLL on disk alone is never a green success",a.S.compat_popup and a.S.compat_popup.tone=="off"
-        and a.S.compat_popup.title=="Fight Club files detected" and a.C.mode=="blood")
+    check("A DLL on disk alone reports pending load",hasToast(p,1,"Waiting for Fight Club to load") and a.C.mode=="blood")
     callbacks[detector](installed)
-    tick(8)
-    check("A late DLL load with identical venues upgrades the status",a.S.compat_popup and a.S.compat_popup.tone=="green"
-        and a.S.compat_popup.title=="Fight Club compatibility detected" and onlyVisualCalls())
-    a.cfg.enabled=false
-    tick()
-    check("Disabling Agii clears a green status",not a.S.compat_popup)
+    tick(58)
+    check("A late DLL load upgrades the status",hasToast(p,2,"Fight Club compatibility detected") and onlyVisualCalls())
 end
 do
     local a,p=start(-1169,1236,4)
-    overlay(p)
     a.cfg.enabled=false
     tick(18)
-    check("Disabled Agii cannot claim active compatibility",a.S.compat_popup and a.S.compat_popup.tone=="off"
-        and a.S.compat_popup.detail=="Agii's Euphoria is off")
+    check("Disabled Agii cannot claim active compatibility",hasToast(p,1,"Euphoria is off"))
     a.cfg.enabled=true
     tick(7)
-    check("Enabling an initially disabled mod confirms protection",a.S.compat_popup and a.S.compat_popup.tone=="green")
     vise.native.available=no
     tick(60)
-    check("Missing game access suspends the timer",a.S.compat_popup and not a.S.compat_popup.visible)
+    check("Missing game access delays confirmation",#p.toasts==1)
     vise.native.available=function() return true end
     tick(17)
-    check("Returning to the loaded character resumes the notice",a.S.compat_popup and a.S.compat_popup.visible)
+    check("Returning confirms protection",hasToast(p,2,"Ring protection enabled"))
 end
 do
     local a,p=start(-1169,1236,4,nil,{installed=true,loaded=false,venues=detectorRows})
-    overlay(p)
     p.loading=true
     tick(20)
     callbacks[detector](installed)
     p.loading=false
     tick(18)
-    check("A DLL loaded during startup gets just the final status",a.S.compat_popup and a.S.compat_popup.tone=="green")
+    check("A DLL loaded during startup gets just the final status",hasToast(p,1,"Ring protection enabled"))
     tick(62)
-    check("No stale file-only message follows successful detection",not a.S.compat_popup)
+    check("No stale file-only message follows successful detection",#p.toasts==1)
 end
 do
     local a,p=start(5,6,7,nil,{installed=false,loaded=false,venues=""})
-    overlay(p)
     for _=1,5 do callbacks[event]({kind="pause",owner="Training",id="one",seconds=25}) end
     callbacks[event]({kind="pause",owner="Gym",id="other",seconds=25})
     tick(18)
-    check("Other participating mods use the same green popup",a.S.compat_popup and a.S.compat_popup.tone=="green"
-        and a.S.compat_popup.title=="Training compatibility detected")
+    check("Other participating mods use VISE",hasToast(p,1,"Training compatibility detected"))
     tick(57)
-    check("Different mod notices are shown one at a time",a.S.compat_popup and a.S.compat_popup.title=="Gym compatibility detected")
+    check("Different mod notices are shown one at a time",hasToast(p,2,"Gym compatibility detected"))
     tick(65)
-    check("Duplicate requests cannot flood the HUD",not a.S.compat_popup and #p.toasts==0)
+    check("Duplicate requests cannot flood the HUD",#p.toasts==2)
 end
 -- An explicit handoff or new target must still be checked between two
 -- scheduled updates of a quiet NPC.
@@ -555,18 +530,18 @@ do
     check("A mission starts: the mod rests and hands everyone back",a.C.mode=="pause" and a.S.count==0
         and p.hp==960 and p.mx==960)
     check("The menu says why",a.C.info("compat_state")=="Paused" and a.C.info("compat_area")=="Mission")
-    check("One note about it",string.find(a.S.note_text,"rests during the mission",1,true)~=nil)
+    check("One note about it",string.find(callbacks.lastNote,"rests during the mission",1,true)~=nil)
     table.clear(calls)
     p.hp=0
     tick(20)
     check("Someone the mission wants down stays down",noHealthWrites() and onlyVisualCalls() and a.S.count==0)
     p.hp,p.scene=960,true
-    a.S.note_text=""
+    callbacks.lastNote=""
     tick(6)
     check("A cutscene inside it changes nothing",a.C.mode=="pause" and a.C.info("compat_area")=="Cutscene")
     p.scene=false
     tick(6)
-    check("And brings no second note",a.C.info("compat_area")=="Mission" and a.S.note_text=="")
+    check("And brings no second note",a.C.info("compat_area")=="Mission" and callbacks.lastNote=="")
     p.busy=true
     tick(8)
     check("VISE too busy to answer for a moment: still the mission",a.C.mode=="pause" and a.C.info("compat_area")=="Mission")
@@ -574,19 +549,19 @@ do
     p.mission=false
     tick(8)
     check("After the mission everyone is watched again",not a.C.mode and a.S.tracked[ped] and p.hp==100960
-        and a.S.note_text=="Euphoria normal reactions restored")
+        and callbacks.lastNote=="Euphoria normal reactions restored")
 end
 do
     local a,p=storyStart()
-    a.S.note_text=""
+    callbacks.lastNote=""
     p.scene=true
     tick(6)
-    check("A cutscene outside a mission pauses the mod without a word",a.C.mode=="pause" and p.hp==960 and a.S.note_text=="")
+    check("A cutscene outside a mission pauses the mod without a word",a.C.mode=="pause" and p.hp==960 and callbacks.lastNote=="")
     tick(400)
     check("However long it takes",a.C.mode=="pause" and p.hp==960 and said(p,"the mod goes on")==0)
     p.scene=false
     tick(8)
-    check("And it goes on after it",not a.C.mode and a.S.tracked[ped]~=nil and a.S.note_text=="")
+    check("And it goes on after it",not a.C.mode and a.S.tracked[ped]~=nil and callbacks.lastNote=="")
     check("The log tells both",said(p,"cutscene: one is playing")==1 and said(p,"cutscene: over after")==1)
 end
 do
@@ -659,36 +634,28 @@ do -- The start message. This suite has no menu kit, so it's the one that says w
     greet=true
     local none={installed=false,loaded=false,venues=""}
     local a,p=start(5,6,7,nil,none)
-    overlay(p)
     p.loading=true
     tick(40)
-    check("The start message waits until you're in the game",not a.S.compat_popup)
+    check("The start message waits until you're in the game",#p.toasts==0)
     p.loading=false
     tick(18)
-    local s=a.S.compat_popup
-    check("Without VISE's menu files it says so, and what to do",s and s.tone=="off" and string.find(s.detail,"ui_kit.luau is missing",1,true)
-        and string.find(s.detail,"Install VISE again",1,true))
-    tick(60)
-    check("It goes away",not a.S.compat_popup)
-    tick(200)
-    check("And doesn't come back",not a.S.compat_popup and #p.toasts==0)
+    check("Missing menu files get installation guidance",hasToast(p,1,"ui_kit.luau is missing")
+        and hasToast(p,1,"Install VISE again"))
+    tick(260)
+    check("The warning does not repeat",#p.toasts==1)
     a,p=start(-1169,1236,4)
-    overlay(p)
     tick(18)
-    check("Fight Club's message comes first",a.S.compat_popup and a.S.compat_popup.title=="Fight Club compatibility detected")
+    check("Fight Club's message comes first",hasToast(p,1,"Fight Club compatibility detected"))
     tick(58)
-    check("And then what's wrong with the menu",a.S.compat_popup and a.S.compat_popup.title=="Agii's Euphoria")
+    check("And then what's wrong with the menu",hasToast(p,2,"ui_kit.luau is missing"))
     a,p=start(-1169,1236,4,nil,none)
-    overlay(p)
     p.loading=true
     tick(5)
     callbacks[detector](installed)
     p.loading=false
-    tick(18)
-    local first=a.S.compat_popup and a.S.compat_popup.title
-    tick(58)
-    check("Fight Club can't push that message away",first=="Agii's Euphoria"
-        and a.S.compat_popup and a.S.compat_popup.title=="Fight Club compatibility detected")
+    tick(76)
+    check("Fight Club can't push that message away",hasToast(p,1,"ui_kit.luau is missing")
+        and hasToast(p,2,"Fight Club compatibility detected"))
     greet=false
 end
 print(passed,"compatibility checks passed")

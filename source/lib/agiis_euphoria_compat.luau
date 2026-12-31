@@ -317,9 +317,10 @@ local function controller(ctx)
 	local function buttons()
 		return HOLD[cfg.pad_open],PRESS[cfg.pad_press] or PRESS[1]
 	end
-	function Pd.text()
+	function Pd.text(standalone)
 		local hold,press=buttons()
-		return if hold then " or "..table.concat(hold," + ").." + "..press.name else ""
+		if not hold then return "" end
+		return (if standalone then "" else " or ")..table.concat(hold," + ").." + "..press.name
 	end
 
 	-- Once a session, into vise.log: what VISE's own pad read sees of the controller.
@@ -431,7 +432,7 @@ end
 -- kill them any more. So others stand by. When the one at work goes quiet, the next lets everyone go and
 -- carries on. The last one only lets everyone go and says so.
 local function standBy(ctx)
-	local C,M,S,log=ctx.C,ctx.M,ctx.S,ctx.log
+	local C,M,log=ctx.C,ctx.M,ctx.log
 	local LAST=5
 	C.stand_by=function(on_tick,beat,release)
 		local turn,beats,bad,wait=1,0,0,0
@@ -439,27 +440,20 @@ local function standBy(ctx)
 			local ok,err=pcall(release,"idle")
 			if not ok then log("could not let everyone go: "..tostring(err)) end
 		end
-		local function say(text)
-			C.stalled,M.notice_frame=true,nil -- the menu kit doesn't draw now, VISE's own overlay does
-			ctx.note(text,"off",true)
-		end
 		for n=1,LAST do
-			local seen,quiet,shown=-1,0,0
+			local seen,quiet=-1,0
 			on_tick(function(dt)
 				if n==turn and n<LAST then
 					beats+=1
 					if wait>0 then wait-=1 return end
 					local ok,err=pcall(beat,dt)
-					if ok then bad,C.stalled=0,nil return end
+					if ok then bad=0 return end
 					bad+=1
 					local why=string.sub(tostring(err),1,150)
 					ctx.log_once("tick "..why,"an update failed: "..why)
 					free()
-					if bad==30 then say("Agii's Euphoria has an error and can't run right now. Please send us vise.log.") end
+					if bad==30 then ctx.note("Agii's Euphoria has an error and can't run right now. Please send us vise.log.",8) end
 					if bad>=30 then wait=60 end -- keep trying, now and then
-				elseif n==turn then
-					shown+=if type(dt)=="number" then dt else 0.03
-					if shown>30 then S.note_until=0 end
 				elseif n==turn+1 then
 					quiet=if beats==seen then quiet+1 else 0
 					seen=beats
@@ -468,8 +462,7 @@ local function standBy(ctx)
 					free()
 					if n<LAST then
 						log("VISE stopped the mod's update (see the lines above). It starts again by itself")
-						ctx.note("Agii's Euphoria had an error and started again. Please send us vise.log.","off",true)
-						S.note_until=S.real+8
+						ctx.note("Agii's Euphoria had an error and started again. Please send us vise.log.",8)
 						return
 					end
 					log("Agii's Euphoria stopped. The lines above say why; it runs again when you restart the game")
@@ -477,8 +470,7 @@ local function standBy(ctx)
 						M.paused=false
 						ctx.call("MISC::SET_TIME_SCALE","f32->",1.0)
 					end
-					say("Agii's Euphoria stopped because of an error. Please send us vise.log, then restart the game.")
-					S.note_until=math.huge
+					ctx.note("Agii's Euphoria stopped because of an error. Please send us vise.log, then restart the game.",30)
 				end
 			end)
 		end
@@ -2180,65 +2172,35 @@ function Compat.install(ctx)
 			announced["Fight Club"]=nil
 			announce("Fight Club")
 		end
-		local popup=S.compat_popup
-		if not popup and #notifications==0 then
+		if #notifications==0 then
 			readyAt=nil
 			return
 		end
-		local ready=playing()
-		if popup then
-			-- Count visible time only. A fade, character switch or F1 menu
-			-- must not consume the rest of the five-second confirmation.
-			if popup.visible then popup.left-=S.real-popup.sample end
-			popup.visible,popup.sample=ready,S.real
-			if popup.left<=0 or popup.enabled~=cfg.enabled or (popup.club and popup.loaded~=loaded) then
-				S.compat_popup=nil
-				nextNotice=S.real+0.3
-			end
-			return
-		end
-		if not ready or S.real<nextNotice then return end
+		if not playing() or S.real<nextNotice then return end
 		local name=table.remove(notifications,1)
 		local club=name=="Fight Club"
 		local title=if name==HELLO then "Agii's Euphoria is ready" else name.." compatibility detected"
-		local detail=if name==HELLO then keys.." opens the menu" else "Agii's Euphoria is ready"
-		local tone="green"
+		local detail=if name~=HELLO then "Agii's Euphoria is ready"
+			elseif keys=="" then "Menu shortcuts are off" else keys.." opens the menu"
 		if name==HELLO and (trouble or not cfg.enabled) then
-			title,tone=if trouble then "Agii's Euphoria" else "Agii's Euphoria is off","off"
+			title=if trouble then "Agii's Euphoria" else "Agii's Euphoria is off"
 			detail=trouble or detail
 		elseif club and not loaded then
-			title,detail,tone="Fight Club files detected","Waiting for Fight Club to load","off"
+			title,detail="Fight Club files detected","Waiting for Fight Club to load"
 			reportedFile=true
 		elseif not cfg.enabled then
-			detail,tone="Agii's Euphoria is off","off"
+			detail="Agii's Euphoria is off"
 			if club then waitingForEnable=true end
 		elseif club then
 			detail=if clubs==defaults then "Agii's Euphoria enabled for default rings"
 				else "Agii's Euphoria  -  Ring protection enabled"
 		end
-		local message=title.." - "..detail
-		if ctx.M.can_draw_popup() then
-			S.compat_popup={title=title,detail=detail,tone=tone,visible=true,left=5,sample=S.real,
-				enabled=cfg.enabled,club=club,loaded=loaded}
-			log(message)
-			return
-		end
 		nextNotice=S.real+5
-		-- Hosts without either drawing surface can still show a stock toast.
-		local ui=ctx.gameui
-		if ui and type(ui.hud)=="function" then
-			local ok,id=pcall(ui.hud,11,"Agii's Euphoria",message,nil,5)
-			if ok and type(id)=="number" then
-				log(message)
-				return
-			end
-		end
-		note("Agii: "..message,tone)
+		note(title.." - "..detail,5)
 	end
 
 	function C.suspend_notice()
 		readyAt=nil
-		if S.compat_popup then S.compat_popup.visible=false end
 	end
 
 	-- Legacy compat_v1 switches are deliberately ignored. A saved

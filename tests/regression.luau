@@ -20,6 +20,11 @@ local vise = {
         callbacks.tick = function(dt) for _, f in ticks do f(dt) end end
     end,
     on_unload = function(fn) callbacks.unload, callbacks.sealed = fn, true end,
+    gameui = {notice = function(kind, title, body)
+        assert(kind == "toast" and title == "")
+        callbacks.lastNote = body
+        return 1
+    end},
     ui = {on_hud = function(fn) callbacks.hud = fn end, on_menu = function(fn) callbacks.menu = fn end},
 }
 -- The mod carries on after an error in its update. The tests don't, unless they set callbacks.trouble.
@@ -51,7 +56,7 @@ local function check(label, cond)
 end
 local h = string.rep("x", 16)
 replies["ENTITY::GET_ENTITY_COORDS"] = function() return 0,0,1 end
-check("VISE callback registration", callbacks.tick and callbacks.unload and callbacks.hud and callbacks.menu)
+check("VISE callback registration", callbacks.tick and callbacks.unload and not callbacks.hud and callbacks.menu)
 check("Save tab works without the UI kit", M.save_tab > 0 and M.specs[M.save_tab] ~= nil)
 local t = {handle=h, rag_until=0, free_until=-1, sn_cap=-1, base_max=200, owned_max=200, extra=0, buffer=0, limp=0, wounds=0, hs=0, hs_t=-9, gs=0}
 S.tracked[h], S.count, S.now = t, 1, 20
@@ -249,16 +254,10 @@ vise.input.just_pressed, vise.input.is_down = function() return true end, functi
 M.in_kb, S.test_requested = true, false
 callbacks.tick(0.01)
 check("Ignore hotkeys while typing", cfg.enabled and not S.test_requested)
-note("Test HUD")
-vise.ui.viewport_size = function() error("Unavailable") end
-check("HUD tolerates unavailable viewport", pcall(callbacks.hud))
-local drawn = false
-vise.ui.viewport_size = function() return {width=1920,height=1080} end
-vise.ui.measure_text = function() error("Unavailable") end
-vise.ui.draw_rect = ignore
-vise.ui.draw_text = function() drawn = true end
-callbacks.hud()
-check("HUD accepts table viewport and text fallback", drawn)
+note("Test toast")
+check("VISE receives the message", callbacks.lastNote == "Test toast")
+vise.gameui = nil
+check("Missing VISE notices leave the script running", pcall(note, "Log only"))
 local canDamage, proofs, refuseProof, readable = false, 5, false, true
 replies["ENTITY::GET_ENTITY_CAN_BE_DAMAGED"] = function() return canDamage end
 replies["ENTITY::SET_ENTITY_CAN_BE_DAMAGED"] = function(_, v) canDamage = v end
