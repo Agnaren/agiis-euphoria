@@ -353,9 +353,11 @@ builds the game's font for its menus. That happens once.
   detection data over VISE's local event bus. It never loads the Fight Club DLL,
   writes to its files or connects to a network.
 - The [Pause menu](source/native/pause_settings.hpp) allocates its rows when selected.
-  Once the page closes, the helper checks the game timer for resumed gameplay,
-  reads the settings once and releases the rows. If other mods have reserved too
-  many rows, use the Insert overlay or controller menu.
+  On ViSE builds with `on_settings_page_closed`, backing out reads the settings
+  once and releases the rows immediately. Reopening before gameplay resumes
+  shows pending edits. The script applies them on its next tick. Older builds
+  collect and release on resume. If there are too few free rows, use Insert
+  or the controller menu.
 - The helper also [reads and writes your settings files](source/native/settings_files.hpp),
   only in `mods/AgiisEuphoria`. From a file someone sends you it takes nothing but
   numbers and on/off values. Agii then checks each one against the limits in the menu.

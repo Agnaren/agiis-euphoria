@@ -18,6 +18,10 @@ static uint32_t polls{}, checks{}, clockMs{}, capacity = 512;
 static double values[513]{};
 static bool edited{};
 static uint32_t failures{}, attempts{}, warnings{}, releases{}, passes{}, batches{};
+static vise_gameui_settings_page_closed_fn closeFn{};
+static void* closeUser{};
+static bool rejectWatch{}, unregistered{};
+static uint32_t failRow{};
 
 int main() {
     using namespace pause_settings;
@@ -62,6 +66,8 @@ int main() {
         ++attempts;
         if (failures) { --failures; return VISE_ERR_UNAVAILABLE; }
         destroyed = true;
+        closeFn = nullptr;
+        closeUser = nullptr;
         return VISE_OK;
     };
     u.settings_page_tab_add = [](void*, uint32_t, const char*, uint32_t* id) { *id = ++tabs; return VISE_OK; };
@@ -77,6 +83,7 @@ int main() {
     u.settings_page_open = [](void*, uint32_t id) { opened = id == 3; return VISE_OK; };
     u.settings_page_is_open = [](void*, uint32_t, int32_t* open) { ++checks; *open = opened; return VISE_OK; };
     u.settings_page_row_poll = [](void*, uint32_t id, int32_t* v, float* f, int32_t* changed) {
+        if (failRow == id) { failRow = 0; return VISE_ERR_UNAVAILABLE; }
         ++polls;
         *v = int32_t(values[id]);
         *f = float(values[id]);
@@ -159,9 +166,65 @@ int main() {
     assert(destroyed && !menu.page && !menu.cleanupPending && releases == 5);
     idle();
     assert(attempts == prior + 3 && polls == 4*rows && batches == 3 && passes == 4);
-    assert(entry.on_select(entry.user, menu.entry) && opened);
+    u.on_settings_page_closed = [](void*, uint32_t id, vise_gameui_settings_page_closed_fn fn, void* user) {
+        assert(id == 3 && !destroyed);
+        if (rejectWatch) return VISE_ERR_NOT_SUPPORTED;
+        if (!fn) unregistered = true;
+        closeFn = fn;
+        closeUser = user;
+        return VISE_OK;
+    };
+    // A non-null tail outside the advertised ABI must never be called.
+    u.size = offsetof(vise_gameui_api_v1, on_settings_page_closed);
+    assert(entry.on_select(entry.user, menu.entry) && !closeFn && !menu.watching);
+    opened = false;
+    menu.tick(0.03);
+    ++clockMs;
+    menu.tick(0.03);
+    assert(destroyed);
+    u.size = sizeof u;
+    rejectWatch = true;
+    assert(entry.on_select(entry.user, menu.entry) && !closeFn && !menu.watching);
+    opened = false;
+    menu.tick(0.03);
+    ++clockMs;
+    menu.tick(0.03);
+    assert(destroyed);
+    rejectWatch = false;
+    const auto priorChecks = checks, priorPolls = polls;
+    auto back = [] {
+        assert(opened && closeFn);
+        opened = false;
+        closeFn(closeUser, 3);
+    };
+    Menu::receive(&menu, {}, view("{\"enabled\":0}"));
+    assert(entry.on_select(entry.user, menu.entry) && closeFn && menu.watching);
+    idle();
+    assert(checks == priorChecks && polls == priorPolls);
+    closeFn(closeUser, 99);
+    assert(!destroyed && polls == priorPolls);
+    values[1] = 1;
+    back();
+    assert(destroyed && !menu.page && !closeFn && polls == priorPolls + rows && batches == 3);
+    // No script ticks between visits. Reopen with pending edits and close unchanged.
+    assert(entry.on_select(entry.user, menu.entry) && values[1] == 1);
+    back();
+    assert(destroyed && batches == 3 && polls == priorPolls + 2*rows);
+    idle();
+    assert(batches == 4 && checks == priorChecks && polls == priorPolls + 2*rows);
+    assert(entry.on_select(entry.user, menu.entry) && values[1] == 1);
+    failRow = 12;
+    failures = 1;
+    back();
+    assert(menu.collecting && !destroyed);
+    menu.tick(0.03);
+    assert(menu.cleanupPending && polls == priorPolls + 3*rows);
+    menu.tick(1.1);
+    assert(destroyed && polls == priorPolls + 3*rows && batches == 4);
+    assert(entry.on_select(entry.user, menu.entry) && opened && closeFn);
     menu.stop();
-    assert(!entry.on_select && destroyed && releases == 6);
+    assert(!entry.on_select && destroyed && unregistered && !closeFn);
+    puts("PASS  Immediate release on Back, reopen without ticks, deferred edits, retries and old SDK fallback");
     puts("PASS  Destroy status, partial cleanup, retry without duplicate polls or edits, shutdown");
     printf("PASS  Pause menu lazy allocation, no idle polls, one read per row on resume, release (%u settings)\n",rows);
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <game_ui.hpp>
 #include <cstdio>
+#include <mutex>
 #include <unordered_map>
 
 namespace pause_settings {
@@ -16,17 +17,24 @@ const Spec specs[] = {
 #include "pause_rows.inc"
 };
 
+// The UI callback can run while the script thread is suspended or ticking.
+std::mutex pageMutex;
+
 struct Menu {
     vise_gameui_api_v1 ui{};
     vise_handle_t subscription{}, entry{};
     uint32_t page{};
     struct Row { uint32_t id; double value; };
     Row rows[std::size(specs)]{};
-    std::unordered_map<std::string, double> snapshotValues;
+    std::optional<double> snapshotValues[std::size(specs)]{};
+    bool haveSnapshot = false;
     double retry = 0;
     std::optional<uint32_t> clockSample;
     unsigned unavailableTicks = 0;
-    std::string outgoing;
+    bool watching = false;
+    bool collecting = false;
+    bool dirty = false;
+    std::optional<double> edits[std::size(specs)]{};
 
     size_t allocated = 0;
     bool cleanupPending = false;
@@ -48,6 +56,7 @@ struct Menu {
             return;
         }
         cleanupPending = false;
+        watching = false;
         allocated = 0;
         for (auto& row : rows) row = {};
         page = 0;
@@ -55,10 +64,18 @@ struct Menu {
         unavailableTicks = 0;
     }
 
+    static void VISE_CALL closed(void* user, uint32_t id) noexcept {
+        auto& m = *static_cast<Menu*>(user);
+        std::lock_guard guard(pageMutex);
+        if (!m.watching || m.page != id || m.cleanupPending || m.collecting) return;
+        m.collect();
+    }
+
     static int32_t VISE_CALL select(void* user, vise_handle_t) noexcept {
         auto& m = *static_cast<Menu*>(user);
+        std::lock_guard guard(pageMutex);
         // Never reopen a partially built or already collected page.
-        if (m.cleanupPending || !m.outgoing.empty()) return 1;
+        if (m.cleanupPending || m.collecting) return 1;
         // A second visit before unpausing must preserve the first visit's edits.
         const bool existing = m.page != 0;
         if (!existing && !m.build()) {
@@ -85,8 +102,16 @@ struct Menu {
                 if (v.kind == files::Value::Kind::number && files::isNumber(v.text))
                     values.emplace(key, std::stod(v.text));
             }
+            if (values.empty()) return;
+            std::optional<double> next[std::size(specs)]{};
+            for (size_t i = 0; i < std::size(specs); ++i) {
+                const auto it = values.find(specs[i].key);
+                if (it != values.end()) next[i] = it->second;
+            }
             auto& m = *static_cast<Menu*>(user);
-            m.snapshotValues = std::move(values);
+            std::lock_guard guard(pageMutex);
+            std::swap(m.snapshotValues, next);
+            m.haveSnapshot = true;
             m.retry = 0;
         } catch (...) {}
     }
@@ -124,8 +149,8 @@ struct Menu {
             d.kind = s.kind;
             d.label = s.label;
             d.help = s.help;
-            const auto saved = snapshotValues.find(s.key);
-            const double n = saved == snapshotValues.end() ? s.initial : saved->second;
+            // A second visit can happen before Luau has received the first edits.
+            const double n = edits[i].value_or(snapshotValues[i].value_or(s.initial));
             const double high = s.kind == VISE_SETTINGS_ROW_LIST ? double(s.options.size()-1) : s.high;
             const double current = std::clamp(n, s.low, high);
             d.int_value = int32_t(current);
@@ -144,6 +169,13 @@ struct Menu {
             if (ui.settings_page_row_add(ui.ctx, section, &d, &rows[i].id) != VISE_OK) return false;
             ++allocated;
         }
+        watching = ui.size >= offsetof(vise_gameui_api_v1, on_settings_page_closed)
+                              + sizeof(ui.on_settings_page_closed) &&
+            ui.on_settings_page_closed &&
+            ui.on_settings_page_closed(ui.ctx, page, closed, this) == VISE_OK;
+        if (api->log) api->log(api->ctx, VISE_LOG_INFO, view(watching
+            ? "Agii: Pause page registered for immediate release on close"
+            : "Agii: Pause close callback unavailable, using resume detection"));
         return true;
     }
 
@@ -179,7 +211,8 @@ struct Menu {
         return now != *clockSample;
     }
 
-    void collect() {
+    void collect() noexcept {
+        collecting = true;
         // Cache successful reads so transient failures only retry missing rows.
         for (size_t i = 0; i < std::size(specs); ++i) {
             auto& row = rows[i];
@@ -190,26 +223,26 @@ struct Menu {
             if (ui.settings_page_row_poll(ui.ctx, row.id, &iv, &fv, &changed) != VISE_OK) return;
             const double actual = s.kind == VISE_SETTINGS_ROW_FLOAT ? double(fv) : double(iv);
             if (actual != row.value) {
-                outgoing += outgoing.empty() ? "{\"" : ",\"";
-                outgoing += s.key;
-                outgoing += "\":" + std::to_string(actual);
-                snapshotValues[s.key] = actual;
+                edits[i] = actual;
+                dirty = true;
             }
             row.id = 0;
         }
-        if (!outgoing.empty()) outgoing += "}";
+        collecting = false;
         if (api->log) api->log(api->ctx, VISE_LOG_INFO, view("Agii: Pause settings read once"));
         releasePage();
     }
 
     void tick(double dt) {
         if (!vise_handle_valid(subscription)) return;
+        std::unique_lock guard(pageMutex);
         if (!vise_handle_valid(entry)) {
             retry -= dt;
             if (retry > 0) return;
             retry = 5;
             if (!bind()) return;
-            if (snapshotValues.empty()) {
+            if (!haveSnapshot) {
+                guard.unlock();
                 api->emit_event(api->ctx, view(edit), view("{}"), VISE_EVENT_EMIT_NONE);
                 return;
             }
@@ -220,12 +253,30 @@ struct Menu {
         if (cleanupPending) {
             cleanupDelay -= dt;
             if (cleanupDelay <= 0) releasePage();
-        } else if (page && resumed()) collect();
-        // A completed batch can be delivered even if the host needs another cleanup attempt.
-        if ((!page || cleanupPending) && !outgoing.empty() &&
-            api->emit_event(api->ctx, view(edit), view(outgoing), VISE_EVENT_EMIT_NONE) == VISE_OK) {
+        } else if (collecting || (page && !watching && resumed())) collect();
+        if (!dirty || collecting) return;
+
+        // Serialize and deliver only on the script thread. Merge repeat visits by key.
+        std::string outgoing;
+        for (size_t i = 0; i < std::size(specs); ++i) {
+            if (!edits[i]) continue;
+            outgoing += outgoing.empty() ? "{\"" : ",\"";
+            outgoing += specs[i].key;
+            outgoing += "\":" + std::to_string(*edits[i]);
+            snapshotValues[i] = *edits[i];
+        }
+        outgoing += "}";
+        std::optional<double> sent[std::size(specs)]{};
+        std::swap(sent, edits);
+        dirty = false;
+        guard.unlock();
+        if (api->emit_event(api->ctx, view(edit), view(outgoing), VISE_EVENT_EMIT_NONE) == VISE_OK) {
             if (api->log) api->log(api->ctx, VISE_LOG_INFO, view("Agii: Pause edits sent " + outgoing));
-            outgoing.clear();
+        } else {
+            guard.lock();
+            for (size_t i = 0; i < std::size(specs); ++i)
+                if (!edits[i]) edits[i] = sent[i];
+            dirty = true;
         }
     }
 
@@ -237,8 +288,16 @@ struct Menu {
     }
     void stop() {
         if (vise_handle_valid(entry)) api->unregister_pause_entry(api->ctx, entry);
-        releasePage(true);
         if (vise_handle_valid(subscription)) api->unsubscribe_event(api->ctx, subscription);
+        // Unregister drains in-flight callbacks. Never wait for one while holding its mutex.
+        uint32_t watched{};
+        {
+            std::lock_guard guard(pageMutex);
+            if (watching) watched = page;
+        }
+        if (watched) ui.on_settings_page_closed(ui.ctx, watched, nullptr, nullptr);
+        std::lock_guard guard(pageMutex);
+        releasePage(true);
         *this = {};
     }
 };
