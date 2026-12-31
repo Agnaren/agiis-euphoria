@@ -1,4 +1,4 @@
--- Agii's Euphoria v7.8.0 for GTA VI 1.0.2.1 under VISE
+-- Agii's Euphoria v7.8.1 for GTA VI 1.0.2.1 under VISE
 -- Install scripts/ and plugins/ together. The VISE detector is plugins/AgiisCompatibility.asi.
 -- Made by Agnar, with some help from Claude.
 --
@@ -35,7 +35,7 @@
 -- rate some frames get no menu: tick_hz = 240 fixes it.
 
 local TAG = "agiis_euphoria: "
-local LIB_VERSION = "7.8.0"
+local LIB_VERSION = "7.8.1"
 local VERSION = LIB_VERSION
 local function log(msg: string)
 	vise.log(string.sub(TAG .. msg, 1, 250))
@@ -5283,6 +5283,7 @@ end
 
 if UI ~= nil then
 	M.patch_parts()
+	compat.flat_menu(UI, vise.ui, log)
 	M.apply_density()
 	M.apply_look()
 	if type(UI.hud) == "function" and type(UI.draw) == "table" and type(UI.draw.backend) == "function" then
@@ -5971,13 +5972,11 @@ vise.ui.on_hud(function()
 	local function line(msg: string, y: number, tone: string?)
 		local color = M.notice_colors[tone or "info"]
 		local ink, bg = color.ink, color.bg
-		local okm, tw, th = pcall(vise.ui.measure_text, msg)
-		tw = if okm and type(tw) == "number" then tw else #msg * 7
-		th = if okm and type(th) == "number" then th else 16
+		local tw, th = compat.message(vise.ui, 0, 0, msg, vh :: number)
 		local x = ((vw :: number) - tw) / 2
 		vise.ui.draw_rect(x - 18, y - 10, tw + 36, th + 20, bg[1]/255, bg[2]/255, bg[3]/255, bg[4], 6)
 		vise.ui.draw_rect(x - 18, y - 10, 4, th + 20, ink[1]/255, ink[2]/255, ink[3]/255, 1, 2)
-		vise.ui.draw_text(x, y, msg, ink[1]/255, ink[2]/255, ink[3]/255, 1)
+		compat.message(vise.ui, x, y, msg, vh :: number, ink)
 	end
 	if text then line(text, vh * 0.045, S.note_tone) end
 	if popup and popup.visible and not M.open then

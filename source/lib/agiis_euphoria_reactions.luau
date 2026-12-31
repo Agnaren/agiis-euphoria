@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Loaded by scripts/agiis_euphoria.luau, never as a standalone script.
-local Reactions = { version = "7.8.0" }
+local Reactions = { version = "7.8.1" }
 
 -- No per-game state at module scope. A reload binds fresh state and helpers.
 function Reactions.install(ctx)

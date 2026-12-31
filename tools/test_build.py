@@ -20,7 +20,7 @@ MAIN = "agiis_euphoria.luau"
 LIB = "lib/agiis_euphoria_reactions.luau"
 COMPAT = "lib/agiis_euphoria_compat.luau"
 SCRIPTS = (MAIN, LIB, COMPAT)
-VERSION = "7.8.0"
+VERSION = "7.8.1"
 LIMIT = 262_144
 
 
@@ -202,12 +202,13 @@ callbacks.unload()
 print("PASS  Installed UI kit built", #M.page.tabs, "tabs, updated save rows and unloaded")
 ''')
     run(exe, test)
-    notices = (ROOT / "tests" / "notifications.luau").read_bytes()
-    if notices.count(marker) != 1:
-        sys.exit("Missing notification test insertion marker")
-    test.write_bytes(header + b'\nlocal function require(name) return cliRequire("./lib/" .. name) end\n'
-                     + notices.replace(marker, source))
-    run(exe, test)
+    for suite in ("notifications", "flatmenu"):
+        checks = (ROOT / "tests" / (suite + ".luau")).read_bytes()
+        if checks.count(marker) != 1:
+            sys.exit(f"Missing insertion marker in the {suite} test")
+        test.write_bytes(header + b'\nlocal function require(name) return cliRequire("./lib/" .. name) end\n'
+                         + checks.replace(marker, source))
+        run(exe, test)
 
 
 def publish(candidate: Path, dest: Path) -> None:

@@ -1,5 +1,22 @@
 # Changelog
 
+## 7.8.1 (beta)
+
+Checked on the PC, also in a copy of how the PS5 loader draws. Nobody has tried it on a real PS5 yet.
+
+#### The menu on a PS5
+
+- With VIModLoader beta 0.35 and older, the menu was white with white words on it. That loader can't show
+  the pictures VISE's menu is made of, so everything came out as plain white boxes. Now the menu has its
+  dark background there, the words have their right size, and the arrows and round buttons are back.
+- VIModLoader beta 0.36 can show the pictures, but makes them smaller first, and that can leave the
+  background see-through. There's a solid one under it now.
+- The mod's messages are bigger on a 4K screen when VISE's overlay has to show them.
+- The readme says which files go where on a PS5.
+- On a PC the menu looks the same as before.
+
+Thanks to TaterNater2004, who found out where the white comes from.
+
 ## 7.8.0 (beta)
 
 The new parts are checked on the PC, but they haven't been tested in the real game yet.

@@ -1,4 +1,4 @@
-Agii's Euphoria v7.8.0 BETA for GTA VI
+Agii's Euphoria v7.8.1 BETA for GTA VI
 Made by Agnar
 
 Brutal, dramatic ragdoll and injury reactions, as a VISE script.
@@ -47,6 +47,22 @@ information where available. Backspace or B closes the menu.
 Ctrl+Shift+R switches the mod on or off.
 Hold Ctrl and Shift, then tap T in gameplay to run the selected reaction.
 Pressing B or closing the menu cancels any pending shortcut.
+
+ON A PS5
+
+VIModLoader can run this mod on a PS5. I can't test on a PS5 myself, so tell me
+how it goes. In /data/GTAVI-MODS:
+- VISE's plugins/vise-luau.asi goes to VISE/plugins
+- VISE's whole folder scripts/lib goes to VISE/scripts/lib
+- this mod's folders scripts and plugins go to AgiisEuphoria
+Hold R1 and press D-pad Up for the menu, or hold the touchpad and press
+D-pad Up.
+
+NEW IN 7.8.1
+
+- The menu can be read on a PS5. It was white with white words on it, because
+  VIModLoader beta 0.35 and older can't show the pictures VISE's menu is made
+  of. On a PC it looks the same as before.
 
 NEW IN 7.8.0
 

@@ -1,5 +1,5 @@
 -- Agii's Euphoria by Agnar. Combat tracking never owns the visual observers.
-local Compat = {version = "7.8.0"}
+local Compat = {version = "7.8.1"}
 local EVENT = "agiis_euphoria.compat.v1"
 local DETECTOR = "agiis_euphoria.detector.v1"
 
@@ -3519,6 +3519,165 @@ local function groundStab(ctx)
 			log("stab on the ground failed: " .. tostring(err))
 		end
 	end
+end
+
+-- The menu where VISE can't show the kit's pictures (the PS5 loaders, or a damaged kit). The kit then draws plain boxes
+-- in VISE's overlay: its background comes out white under white words, round and fading parts are solid boxes, and every
+-- word has the same small size. Here those pieces get their colour, shape and size back. Where the pictures work nothing
+-- changes, but for one plain box under the background: a loader that shrinks the pictures leaves holes in it.
+local BACK = {49, 31, 56, 1}
+function Compat.flat_menu(ui: any, screen: any, log: (string) -> ())
+	local draw = type(ui)=="table" and ui.draw
+	local st = type(draw)=="table" and draw.state
+	if type(st)~="table" or type(st.overlay)~="table" or type(screen)~="table" or type(ui.tick)~="function" then return end
+	for _,name in {"backdrop","shape","text","icon","rect","measure","line_height","backend","font_source","height"} do
+		if type(draw[name])~="function" then return end
+	end
+	local backdrop,shape,text,icon,tick = draw.backdrop,draw.shape,draw.text,draw.icon,ui.tick
+	local list: { any } = {}
+	local broken = false
+	local fits: { [string]: number } = {}
+	local SAMPLE = "Every word of the MENU, 0 to 100%"
+	local function flat(): boolean
+		return not broken and draw.backend()=="overlay"
+	end
+
+	function draw.backdrop(x: number, y: number, w: number, h: number, name: string?)
+		draw.rect(x,y,w,h,BACK)
+		if draw.backend()~="overlay" then backdrop(x,y,w,h,name) end
+	end
+
+	-- The kit puts its pieces on a list for VISE's overlay. Let it (it clips them), then say more about the new ones.
+	function draw.shape(name: string, x: number, y: number, w: number, h: number, c: any, heading: number?)
+		local from = #st.overlay
+		shape(name,x,y,w,h,c,heading)
+		if not flat() then return end
+		for i=from+1,#st.overlay do
+			local p = st.overlay[i]
+			if name=="circle" then p[10] = p[5]/2
+			elseif string.sub(name,1,5)=="fade_" then p[1],p.way = "fade",name end
+		end
+	end
+
+	function draw.text(words: string, x: number, y: number, o: any): (number, number)
+		local from = #st.overlay
+		local w,h = text(words,x,y,o)
+		if not flat() or (o and o.measure) then return w,h end
+		local size = o and o.size or 24
+		local face = o and (o.face or o.bold)
+		local align = o and o.align
+		local sx,sy = st.screen_w/st.width,st.screen_h/draw.height()
+		for i=#st.overlay,from+1,-1 do
+			local p = st.overlay[i]
+			local wide = draw.measure(p[4],size,face,o and o.tracking)
+			local left = p[2]/sx
+			local clip = st.clip
+			if clip and (left<clip[1]-6 or left+wide>clip[1]+clip[3]+6 or y+size<clip[2] or y>clip[2]+clip[4]) then
+				table.remove(st.overlay,i) -- the overlay can't cut a word off
+			else
+				p.px = draw.line_height(size,face)*sy -- VISE's sizes are a whole line's height
+				p.face,p.sample = tostring(face),draw.measure(SAMPLE,size,face,o and o.tracking)*sx
+				p.weight = if face==nil or face==false or face=="plain" or face=="regular" then 400 else 700
+				p.align = if align=="center" then 1 elseif align=="right" then 2 else 0
+				p.at = if p.align==0 then p[2] else x*sx
+			end
+		end
+		return w,h
+	end
+
+	local ARROWS = {arrow_left="<", arrow_right=">"}
+	function draw.icon(name: string, x: number, y: number, w: number, h: number, c: any, part: any): boolean
+		if not flat() or draw.font_source()=="game" then return icon(name,x,y,w,h,c,part) end
+		if ARROWS[name] then
+			draw.text(ARROWS[name],x+w/2,y+h*0.05,{size=h*0.9,face="heavy",color=c,align="center"})
+			return true
+		elseif string.sub(name,1,4)=="btn_" or name=="tick" then
+			return icon(name,x,y,w,h,c,part)
+		end
+		return false -- one of the game's pictures: a plain box instead of it hides what's under it
+	end
+
+	function ui.tick(...)
+		local res = table.pack(pcall(tick,...))
+		if flat() then list,st.overlay = st.overlay,{} else list = {} end
+		if not res[1] then error(res[2],0) end
+		return table.unpack(res,2,res.n)
+	end
+
+	local function word(p: any, kx: number, ky: number)
+		local fn = screen.draw_text_px
+		if p.px==nil or type(fn)~="function" then
+			screen.draw_text(p[2]*kx,p[3]*ky,p[4],p[5],p[6],p[7],p[8])
+			return
+		end
+		-- The overlay's letters can be wider than the menu has room for: then all of that kind get a little smaller.
+		local px = p.px*ky
+		local key = string.format("%.1f %s",px,p.face)
+		local fit = fits[key]
+		if fit==nil then
+			fit = 1
+			if type(screen.measure_text_px)=="function" then
+				local ok,w = pcall(screen.measure_text_px,SAMPLE,px,p.weight)
+				local room = p.sample*kx
+				if ok and type(w)=="number" and w>room and room>0 then fit = math.max(0.6,room/w) end
+			end
+			fits[key] = fit
+		end
+		fn(p.at*kx,p[3]*ky+px*(1-fit)*0.75,p[4],px*fit,p[5],p[6],p[7],p[8],p.weight,p.align)
+	end
+	local function paint()
+		if #list==0 then return end
+		local kx,ky = 1,1
+		if type(screen.viewport_size)=="function" then
+			local w,h = screen.viewport_size()
+			if type(w)=="number" and type(h)=="number" and w>0 and h>0 then kx,ky = w/st.screen_w,h/st.screen_h end
+		end
+		for _,p in list do
+			local kind = p[1]
+			if kind=="text" then word(p,kx,ky)
+			elseif kind=="atlas" then
+				if screen.draw_game_atlas then
+					screen.draw_game_atlas(p[2]*kx,p[3]*ky,p[4]*kx,p[5]*ky,p[10],p[11],p[12],p[13],p[6],p[7],p[8],p[9])
+				end
+			elseif kind=="fade" and type(screen.draw_rect_gradient)=="function" then
+				local from,to = p[9],0
+				if p.way=="fade_mid" then from = p[9]/2; to = from end
+				screen.draw_rect_gradient(p[2]*kx,p[3]*ky,p[4]*kx,p[5]*ky,p[6],p[7],p[8],from,p[6],p[7],p[8],to,
+					if p.way=="fade_down" then 1 else 0)
+			else
+				screen.draw_rect(p[2]*kx,p[3]*ky,p[4]*kx,p[5]*ky,p[6],p[7],p[8],if kind=="fade" then p[9]/2 else p[9],
+					if kind=="rect" then p[10]*ky else 0)
+			end
+		end
+	end
+	if type(screen.on_hud)~="function" or not pcall(screen.on_hud,function()
+		if broken then return end
+		local ok,err = pcall(paint)
+		if not ok then
+			broken = true
+			log("simple menu drawing failed, using the kit's own: "..tostring(err))
+		end
+	end) then
+		broken = true
+	end
+end
+
+-- A message in VISE's overlay, as big on a 4K screen as on a small one. Without sizes there: VISE's own letters.
+function Compat.message(ui: any, x: number, y: number, words: string, tall: number, ink: { number }?): (number, number)
+	local px = math.max(16,tall/1080*20)
+	if type(ui.draw_text_px)~="function" or type(ui.measure_text_px)~="function" then
+		if ink then ui.draw_text(x,y,words,ink[1]/255,ink[2]/255,ink[3]/255,1) end
+		local ok,w,h = pcall(ui.measure_text,words)
+		return if ok and type(w)=="number" then w else #words*7, if ok and type(h)=="number" then h else 16
+	end
+	local wide,high = 0,0
+	for line in string.gmatch(words.."\n","(.-)\n") do
+		if ink then ui.draw_text_px(x,y+high,line,px,ink[1]/255,ink[2]/255,ink[3]/255,1,400,0) end
+		local ok,w = pcall(ui.measure_text_px,line,px,400)
+		wide = math.max(wide,if ok and type(w)=="number" then w else #line*px*0.45)
+		high += px*1.15
+	end
+	return wide,high
 end
 
 function Compat.install(ctx)

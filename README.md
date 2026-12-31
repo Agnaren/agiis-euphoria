@@ -8,10 +8,15 @@ People react to bullets, punches and cars like people: they stagger, grab their 
 shock, fight to stay on their feet, crawl away, bleed, beg, pass out, and die slowly, or live. In a
 fist fight they hit back, get up again and end up out cold or concussed.
 
-> **This is the beta of 7.8.0.** The new parts are checked on the PC, but they haven't been tested in the
+> **This is the beta of 7.8.1.** The new parts are checked on the PC, but they haven't been tested in the
 > real game yet, so you may find bugs. Get the
-> [beta](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.8.0-beta), or the last finished version,
+> [beta](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.8.1-beta), or the last finished version,
 > [7.6.4](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.6.4).
+
+## New in 7.8.1
+
+- **The menu can be read on a PS5.** With VIModLoader beta 0.35 and older it was white with white words on
+  it. See [On a PS5](#on-a-ps5). On a PC it looks the same as before.
 
 ## New in 7.8.0
 
@@ -89,7 +94,7 @@ knockouts to Fight Club and keeps the visual blood effects. Outside the ring,
 Standard lets people take a few more shots. The menu shows a confirmation
 when you change a setting.
 
-[Download the beta](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.8.0-beta)
+[Download the beta](https://github.com/Agnaren/agiis-euphoria/releases/tag/v7.8.1-beta)
 or read the [full changelog](CHANGELOG.md). **Updating? Copy both folders.**
 
 ## What it does
@@ -141,7 +146,7 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 
 1. Close the game. If updating, back up your Agii files and
    `scripts/.data/agiis_euphoria.json` outside the game folder.
-2. Download **Agiis-Euphoria-v7.8.0-beta.zip** from the release assets. Merge
+2. Download **Agiis-Euphoria-v7.8.1-beta.zip** from the release assets. Merge
    `plugins` and `scripts` into the game folder containing `vise_core.dll`.
    Keep the other VISE files. Replace all four matching files together.
    - `plugins/AgiisCompatibility.asi`
@@ -153,6 +158,22 @@ uses the VISE plugin event bus (ABI 1.3 or newer). Fight Club VI is optional.
 The GitHub source archives are for developers. The release ZIP includes
 the compiled helper and the install folders. See [README.txt](README.txt)
 for controls, updating and removal.
+
+### On a PS5
+
+[VIModLoader](https://github.com/flashierpeak/VIModLoader) can run this mod on a PS5. Its own page says what
+you need and which versions of the game it knows. I can't test on a PS5 myself, so tell me how it goes. In
+`/data/GTAVI-MODS`:
+
+| From | Copy it to |
+|---|---|
+| VISE: `plugins/vise-luau.asi` | `VISE/plugins/vise-luau.asi` |
+| VISE: the whole folder `scripts/lib` | `VISE/scripts/lib/` |
+| this mod: the folders `scripts` and `plugins` | `AgiisEuphoria/scripts/` and `AgiisEuphoria/plugins/` |
+
+Hold **R1** and press **D-pad Up** to open the menu, or hold the **touchpad** and press **D-pad Up**. The
+SuperGTA mod uses R1 + D-pad Up too. If you changed VISE's `ui_kit_draw.luau` to be able to read the menu,
+you can put the original back.
 
 ## Missions and cutscenes
 
@@ -397,6 +418,7 @@ builds the game's font for its menus. That happens once.
 - **Ddsuave**, **joykrissa** and **ViceLord** reported the problems fixed in 7.5.6.
 - **GigaChud** reported the knives, the grabs and the people nobody could kill, fixed in 7.6.4, and
   asked for the game's disabled state, new in 7.8.0.
+- **TaterNater2004** found out why the menu was white on a PS5, fixed in 7.8.1.
 - **LonelyStar** asked for stabbing people on the ground and for cutting up bodies any time, both new in
   7.8.0. **ChuangHoward902**'s open [Enhanced Gore](https://github.com/ChuangHoward902/gta6-enhanced-gore)
   showed which of the game's moves the stabs are, and the open notes of

@@ -10,13 +10,15 @@ Made by **Agnar**, with some help from Claude.
 > [tell us](https://github.com/Agnaren/agiis-euphoria/issues) what you did, and add `vise.log` from your
 > game folder.
 
+**This beta is a hotfix for PS5: the menu can be read there now.** The rest is the same as in the 7.8.0 beta.
+
 **You can stab people on the ground and cut up bodies any time, and more people react to your shots.** The
 badly hurt can end up in the game's own disabled state, most of all with body armor.
 
 ### Install
 
 1. Close the game. If you're updating, back up `scripts/.data/agiis_euphoria.json`.
-2. Download **Agiis-Euphoria-v7.8.0-beta.zip** below. Copy **both** `scripts` and `plugins`
+2. Download **Agiis-Euphoria-v7.8.1-beta.zip** below. Copy **both** `scripts` and `plugins`
    into your game folder. Merge the folders and replace all four matching Agii files.
 3. Start the game and press **F1**. On a controller, hold **R1** and press **D-pad Up**.
 
@@ -32,6 +34,16 @@ Use **VISE 0.9.0 or newer** with its `scripts/lib` folder. Fight Club VI is opti
    still come off? What does **Blood > Works here** say?
 3. Aim at someone standing and run **Main > Test > Disabled**. Does it look right?
 4. Shoot into a crowd. Does anyone take a shot without reacting?
+
+### New in 7.8.1
+
+- **The menu on a PS5.** With VIModLoader beta 0.35 and older it was white with white words on it. Now it has
+  its dark background, and the words have their right size. With beta 0.36 the background is solid too.
+  Nobody has tried it on a real PS5 yet, so tell us how it looks. Which files go where:
+  [On a PS5](https://github.com/Agnaren/agiis-euphoria/tree/v7.8.1-beta#on-a-ps5).
+- On a PC the menu looks the same as before.
+
+Thanks to TaterNater2004, who found out where the white comes from.
 
 ### New in 7.8.0
 
@@ -126,4 +138,4 @@ Thanks to **LonelyStar**, **GigaChud**, **Boben**, **YEX**, **Ddsuave**, **joykr
 who reports what goes wrong.
 
 Everything in detail, and the older changes, are in
-[CHANGELOG.md](https://github.com/Agnaren/agiis-euphoria/blob/v7.8.0-beta/CHANGELOG.md).
+[CHANGELOG.md](https://github.com/Agnaren/agiis-euphoria/blob/v7.8.1-beta/CHANGELOG.md).
