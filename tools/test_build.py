@@ -82,7 +82,7 @@ def exercise(scripts: Path, vise: Path | None, packet: dict) -> None:
 
     # Recreate the mod's local state for each simulated reload. Only the
     # in-memory VISE storage table can survive between boots.
-    for suite in ("storage", "health_handoff", "compat", "finisher", "tracking", "animations", "hits",
+    for suite in ("pause", "storage", "health_handoff", "compat", "finisher", "tracking", "animations", "hits",
                   "files", "reactions", "controller", "standby", "finder", "headwound", "brawl"):
         scenarios = (ROOT / "tests" / (suite + ".luau")).read_bytes()
         if scenarios.count(marker) != 1:
@@ -135,7 +135,10 @@ end
     for file in (vise / "scripts" / "lib").glob("ui_kit*.luau"):
         body = file.read_bytes().replace(b'require("ui_kit', b'require("./ui_kit')
         (scripts / "lib" / file.name).write_bytes(body)
-    run(sys.executable, "-I", "-B", vise / "tools" / "validate-luau-scripts.py",
+    validator = vise / "scripts" / "validate-luau-scripts.py"
+    if not validator.exists():
+        validator = vise / "tools" / validator.name
+    run(sys.executable, "-I", "-B", validator,
         "--strict", *(scripts / name for name in SCRIPTS))
     test.write_bytes(header + b'\nlocal function require(name) return cliRequire("./lib/" .. name) end\n'
                      + b'vise.log = print\n' + source + b'''
@@ -235,6 +238,14 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         stage = Path(temp)
         candidate = stage / dest.name
+        # Evaluate the real menu in the mock host to include computed rows and defaults.
+        shutil.copytree(ROOT / "source/lib", stage / "lib")
+        header = (ROOT / "tests/regression.luau").read_bytes().split(b"-- INSERT SCRIPT")[0]
+        generator = stage / "pause_rows.luau"
+        generator.write_bytes(header + (ROOT / "source" / MAIN).read_bytes() + b"\n"
+                              + (ROOT / "tools/pause_rows.luau").read_bytes())
+        rows = subprocess.check_output([cli("luau"), generator], cwd=stage)
+        (stage / "pause_rows.inc").write_bytes(rows)
         native_build.compile_detector(stage)
         package(candidate, stage)
         with zipfile.ZipFile(candidate) as z:

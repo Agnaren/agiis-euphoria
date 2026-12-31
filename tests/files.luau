@@ -52,6 +52,7 @@ local function start(plugin)
     vise.storage.remove = function(k) data[k] = nil end
     vise.log = function(s) table.insert(logs, s) end
     vise.events = {on=function(name, fn) callbacks[name] = fn return 1 end, emit=function(name, p)
+        if name == "agiis_euphoria.pause.state.v1" then return 1 end
         assert(name == ASK and p.version == "7.6.4" and #waiting == 0, "One request a tick")
         for _, piece in p.cfg or {} do assert(type(piece) == "string" and #piece <= 4096, "VISE takes 4 KB at most") end
         table.insert(waiting, p)

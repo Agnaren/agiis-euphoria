@@ -63,12 +63,12 @@ end
 tick(17)
 local hello=S.compat_popup
 check("The start message says how the menu opens",hello and hello.title=="Agii's Euphoria is ready"
-    and hello.detail=="F1 or R1 + D-pad Up opens the menu" and hello.tone=="green")
+    and hello.detail=="Pause > Agii's Euphoria or R1 + D-pad Up opens the menu" and hello.tone=="green")
 check("Every letter of it is on the screen",greenCount()==#string.gsub(hello.title..hello.detail," ",""))
 tick(60)
 check("For five seconds",not S.compat_popup and greenCount()==0)
 S.player=nil
-C.hello("F1")
+C.hello("Pause > Agii's Euphoria")
 callbacks["agiis_euphoria.detector.v1"]({installed=true, loaded=true, venues="The Cage|-1169|1236|4|40\n"})
 tick(17)
 check("The game HUD receives the enabled popup",S.compat_popup and S.compat_popup.visible
@@ -92,7 +92,7 @@ check("The five-second confirmation clears the screen",not S.compat_popup and gr
 tick(20)
 check("The start message doesn't come on top of it",not S.compat_popup)
 cfg.enabled=false
-C.hello("F1")
+C.hello("Pause > Agii's Euphoria")
 tick(17)
 check("Not when another one has said it",not S.compat_popup)
 cfg.enabled=true

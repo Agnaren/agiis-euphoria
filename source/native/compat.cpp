@@ -1,5 +1,5 @@
-// Agii's Euphoria. VISE 1.3+ plugin without game natives or hooks. It does two things for the script:
-// it says whether Fight Club is installed and where its rings are (never loading or calling that mod),
+// Agii's Euphoria. VISE 1.3+ plugin without hooks. It registers the Pause settings page,
+// says whether Fight Club is installed and where its rings are (never loading or calling that mod),
 // and it keeps the settings and saves as files (settings_files.hpp).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -29,6 +29,11 @@ bool keepsFiles = false;
 
 vise_str_view_t view(std::string_view s) noexcept { return {s.data(), s.size()}; }
 
+}
+
+#include "pause_settings.hpp"
+
+namespace {
 fs::path modsFolder() {
     // If the runner embeds VISE, the executable is the fallback.
     std::wstring name(32768, L'\0');
@@ -111,6 +116,7 @@ void VISE_CALL tick(void*, double dt) noexcept {
     if (!api) return;
     try {
         serveFiles();
+        pause_settings::menu.tick(dt);
     } catch (...) {
         // A file we can't handle must never unwind into the VISE host.
     }
@@ -152,6 +158,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     const auto result = host->register_tick(host->ctx, tick, nullptr, &token);
     if (result != VISE_OK) return result;
     api = host;
+    pause_settings::menu.start();
     // Without this the mod still works, only the files are missing.
     keepsFiles = host->subscribe_event && host->unsubscribe_event
         && host->subscribe_event(host->ctx, view(files::kAsk), onRequest, nullptr, &requests) == VISE_OK;
@@ -161,6 +168,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     if (api && host == api) {
         if (vise_handle_valid(token)) host->unregister_tick(host->ctx, token);
+        pause_settings::menu.stop();
         if (keepsFiles) host->unsubscribe_event(host->ctx, requests);
     }
     api = nullptr;
