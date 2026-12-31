@@ -12,10 +12,13 @@ replies["PLAYER::_GET_CURRENT_PLAYER_ID"]=function() return 99 end
 replies["ENTITY::DOES_ENTITY_EXIST"]=function() return true end
 replies["ENTITY::GET_ENTITY_COORDS"]=function() return -1169,1236,4 end
 replies["CAMERA::IS_GAMEPLAY_CAM_RENDERING"]=function() return true end
-local overlayDraws=0
-vise.ui.viewport_size=function() return 1920,1080 end
-vise.ui.draw_text=function() overlayDraws+=1 end
-vise.ui.draw_rect=ignore
+local toasts={}
+vise.gameui.notice=function(kind,title,body,picture,seconds)
+    assert(kind=="toast" and title=="" and picture==nil)
+    table.insert(toasts,{body=body,seconds=seconds})
+    return #toasts
+end
+local function last() return toasts[#toasts].body end
 -- INSERT SCRIPT
 local passed=0
 local function check(label,ok)
@@ -40,20 +43,9 @@ local function findSpec(key)
     end
     error("Missing control "..key)
 end
-assert(UI and M.page and M.notice_hud)
-local draw=UI.draw
--- Send the game drawing path into the recorder. The renderer itself still
--- calculates all glyphs, font sizes, rectangles and screen positions.
-draw.use("record")
-draw.backend=function() return "game" end
-local function pieces() return draw.state.record end
-local function greenCount()
-    local n=0
-    for _,part in pieces() do
-        if part[1]=="glyph" and part[7]==255 and part[6]==108 and part[8]==160 then n+=1 end
-    end
-    return n
-end
+assert(UI and M.page and not callbacks.hud)
+UI.draw.use("record")
+UI.draw.backend=function() return "game" end
 local function openMenu()
     M.page:open()
     M.page:set_tab(M.save_tab)
@@ -61,97 +53,66 @@ local function openMenu()
     assert(UI.is_open(M.page))
 end
 tick(17)
-local hello=S.compat_popup
-check("The start message says how the menu opens",hello and hello.title=="Agii's Euphoria is ready"
-    and hello.detail=="F1 or R1 + D-pad Up opens the menu" and hello.tone=="green")
-check("Every letter of it is on the screen",greenCount()==#string.gsub(hello.title..hello.detail," ",""))
-tick(60)
-check("For five seconds",not S.compat_popup and greenCount()==0)
-S.player=nil
-C.hello("F1")
+check("Startup toast has the menu shortcut",#toasts==1 and toasts[1].seconds==5
+    and last()=="Agii's Euphoria is ready - F1 or R1 + D-pad Up opens the menu")
+cfg.menu_vk=0
+M.announced=false
+tick(110)
+check("Disabled keyboard shortcut is omitted",last()=="Agii's Euphoria is ready - R1 + D-pad Up opens the menu")
+cfg.menu_vk=0x70
+check("Ring entry appears once between greetings",#toasts==3 and toasts[2].body=="The Cage - Euphoria blood only")
 callbacks["agiis_euphoria.detector.v1"]({installed=true, loaded=true, venues="The Cage|-1169|1236|4|40\n"})
 tick(17)
-check("The game HUD receives the enabled popup",S.compat_popup and S.compat_popup.visible
-    and S.compat_popup.tone=="green" and not M.notice_error and M.notice_frame==S.real)
-check("Kit renders both lines of green text",greenCount()>50)
-callbacks.hud()
-check("The VISE overlay does not duplicate a rendered popup",overlayDraws==0)
-for _,screen in {{1280,720},{1920,1080},{3440,1440},{1024,768}} do
-    draw.set_screen(screen[1],screen[2])
-    tick()
-    local bg
-    for _,part in pieces() do
-        if part[1]=="rect" and part[6]==4 and part[7]==36 and part[8]==24 and part[5]==94 then bg=part end
-        assert(part[2]>=0 and part[3]>=0 and part[2]+part[4]<=draw.width() and part[3]+part[5]<=draw.height())
-    end
-    check("Centered detection panel fits "..screen[1].."x"..screen[2],
-        bg and math.abs(bg[2]+bg[4]/2-draw.width()/2)<0.05 and greenCount()>50)
-end
-tick(60)
-check("The five-second confirmation clears the screen",not S.compat_popup and greenCount()==0)
-tick(20)
-check("The start message doesn't come on top of it",not S.compat_popup)
-cfg.enabled=false
-C.hello("F1")
-tick(17)
-check("Not when another one has said it",not S.compat_popup)
-cfg.enabled=true
-draw.set_screen(1920,1080)
+check("Compatibility uses VISE",string.find(last(),"Ring protection enabled",1,true))
+tick(80)
+check("No duplicate HUD callback",not callbacks.hud)
 openMenu()
 for _,name in {"Realistic","Cinematic","Brutal"} do
     local list=M.page.tabs[M.save_tab].list
     list:_activate(findRow(list,name))
     tick()
-    check(name.." confirms in the open Save tab",S.note_text==name.." preset ON" and S.note_tone=="green"
-        and greenCount()>=#name+8 and not M.notice_error and M.notice_frame==S.real)
-end
-for _,density in {"normal","compact"} do
-    UI.set_density(density)
-    tick()
-    local panel
-    for _,p in pieces() do
-        if p[1]=="rect" and p[6]==4 and p[7]==36 and p[8]==24 then panel=p end
-    end
-    check("Preset feedback stays above the tabs at "..density.." density",panel and panel[2]>300
-        and panel[2]+panel[4]<draw.width() and panel[3]+panel[5]<UI.look.page.tab_y)
+    check(name.." confirms in the open Save tab",last()==name.." preset ON")
 end
 for i,tab in M.page.tabs do
     M.page:set_tab(i)
     tick()
-    check("Room for prompts with feedback on "..tab.name,#pieces()<=360 and greenCount()>0)
+    check("Room for prompts on "..tab.name,#UI.draw.state.record<=360)
 end
 local spec=findSpec("ground_fight")
 M.set_from_ui(spec,false)
-check("Toggle shows the real OFF value",S.note_text=="Ground fight  OFF" and S.note_tone=="off")
-local expiry=S.note_until
-tick()
+tick(3)
+check("Toggle shows the real OFF value",last()=="Ground fight  OFF")
+local count=#toasts
 M.set_from_ui(spec,false)
-check("A no-op cannot keep a notice alive",S.note_until==expiry)
+tick(3)
+check("A no-op cannot repeat a toast",#toasts==count)
 M.set_from_ui(spec,true)
-check("Toggle shows the real ON value",S.note_text=="Ground fight  ON" and S.note_tone=="green")
+tick(3)
+check("Toggle shows the real ON value",last()=="Ground fight  ON")
 local pad=findSpec("pad_open")
 local choice=if M.choice_index(pad)==1 then 2 else 1
 M.set_from_ui(pad,choice)
-check("Choice shows the readable option",S.note_text==pad.label.."  "..pad.options[choice])
+tick(3)
+check("Choice shows the readable option",last()==pad.label.."  "..pad.options[choice])
 local before=#logs
+count=#toasts
 local damage=findSpec("gun_damage")
 for i=41,70 do M.set_from_ui(damage,i) end
-check("Holding a slider replaces one line without logging every step",
-    #logs==before and S.note_text=="Body shot damage  70%" and cfg.gun_damage==0.7)
+tick(3)
+check("Holding a slider sends one final value without logging every step",
+    #logs==before and #toasts==count+1 and last()=="Body shot damage  70%" and cfg.gun_damage==0.7)
 tick(25)
-check("No backlog of old slider values",not M.notice_text() and greenCount()==0)
-check("Short detail fits while a notification is using the sprite budget",
-    M.notice_detail("Choose an option.\n**Left:** lower.\n**Right:** higher.",320)=="Choose an option.")
+check("No backlog of old slider values",#toasts==count+1)
 M.standard_shots()
-check("The damage shortcut has its own confirmation",S.note_text=="Standard shot damage applied")
+check("The damage shortcut has its own confirmation",last()=="Standard shot damage applied")
 M.page:close()
 tick(3)
 M.load_defaults()
-check("Full Standard confirms separately",S.note_text=="Standard preset ON")
+check("Full Standard confirms separately",last()=="Standard preset ON")
 cfg.enabled=false
 M.load_preset(3)
-check("A preset chosen while disabled reports the mod is off",S.note_text=="Brutal selected (mod off)"
-    and S.note_tone=="off" and not cfg.enabled)
+check("A preset chosen while disabled reports the mod is off",last()=="Brutal selected (mod off)"
+    and not cfg.enabled)
 cfg.enabled=true
 tick()
 local touched=0
@@ -162,8 +123,9 @@ for _,tab in M.specs do
             local value=if s.k=="s" then (if M.ui_value(s)==s.hi then s.lo else s.hi)
                 elseif s.k=="c" then (if M.choice_index(s)==1 then 2 else 1) else not old
             if s.k~="c" or s.options[value] then
+                S.pending_setting=nil
                 M.set_from_ui(s,value)
-                assert(type(S.note_text)=="string" and #S.note_text>0,s.key)
+                assert(type(S.pending_setting)=="string" and #S.pending_setting>0,s.key)
                 touched+=1
                 cfg[s.key]=old
             end
@@ -259,15 +221,12 @@ callbacks.trouble=true
 local run_actions=M.run_actions
 M.run_actions=function() error("made up") end
 tick(40)
-overlayDraws=0
-callbacks.hud()
-check("When the update can't run, VISE's own overlay shows the message",overlayDraws>0 and C.stalled)
+check("Update errors use VISE",string.find(last(),"can't run right now",1,true))
 M.run_actions=run_actions
 tick(90)
-overlayDraws=0
-callbacks.hud()
-check("Running again, the menu kit draws the messages",overlayDraws==0 and not C.stalled)
 callbacks.trouble=nil
+M.start_capture()
+check("Changing the key prompts once through VISE",string.find(last(),"Press a new menu key",1,true)
+    and toasts[#toasts].seconds==10)
 callbacks.unload()
-check("Reload removes the old HUD callback",not M.notice_hud)
 print(passed,"notification checks passed")

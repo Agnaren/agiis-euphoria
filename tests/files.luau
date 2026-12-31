@@ -85,7 +85,7 @@ do -- a first start, then everyday use
     local a = start()
     tick(20)
     check("A first start writes the settings as they are", settings == a.serialize() and count(folder) == 0
-        and a.C.files.info() == "mods/AgiisEuphoria" and a.S.note_text == "")
+        and a.C.files.info() == "mods/AgiisEuphoria" and not callbacks.lastNote)
     a.cfg.blood_amount = 0.75
     a.M.after_load("changed")
     tick(40)
@@ -104,7 +104,7 @@ do -- a first start, then everyday use
     for _ = 1, 3 do
         a = start()
         tick(30)
-        assert(#a.Sv.names == 1 and count(folder) == 1 and a.S.note_text == "")
+        assert(#a.Sv.names == 1 and count(folder) == 1 and not callbacks.lastNote)
     end
     check("Starting again changes nothing and says nothing", settings == a.serialize())
     check("The log says where they are", string.find(table.concat(logs, "\n"), "files: 1 saves in mods/AgiisEuphoria/Saves, 0 new, 0 unreadable", 1, true) ~= nil)
@@ -119,7 +119,7 @@ do -- files from other people
     folder["Friend.json"] = {name="Friend", text="gun_damage=0.3;blood_on=false;from_the_future=5;_r=1"}
     press(a, "Look for new files")
     tick(20)
-    check("A new file is a new save", #a.Sv.names == 2 and a.S.note_text == "New save from a file: Friend"
+    check("A new file is a new save", #a.Sv.names == 2 and callbacks.lastNote == "New save from a file: Friend"
         and data["save:Friend"] == "blood_on=false;gun_damage=0.3;_r=1")
     local row = false
     for _, spec in a.M.specs[a.M.save_tab] do row = row or spec.label == "Friend" end
@@ -132,28 +132,28 @@ do -- files from other people
     check("The same name with other settings comes in next to ours", #a.Sv.names == 3 and a.Sv.names[3] == "Agnar 2"
         and data["save:Agnar"] == mine and data["save:Agnar 2"] == "gun_damage=0.31;_r=0")
     check("And both have their own file", folder["Agnar.json"].text == mine and folder["Agnar 2.json"].text == "gun_damage=0.31;_r=0"
-        and folder["Agnar.ragdoll"] == nil and a.S.note_text == "New save from a file: Agnar 2")
+        and folder["Agnar.ragdoll"] == nil and callbacks.lastNote == "New save from a file: Agnar 2")
     folder["Agnar 2.json"].text = "gun_damage=0.32;_r=1"
     folder["Third.json"] = {name="Third", text="gun_damage=0.33;_r=1"}
     press(a, "Look for new files")
     tick(40)
     check("One changed by hand too, with the next number", a.Sv.index("Agnar 3") and a.Sv.index("Third") and #a.Sv.names == 5
-        and a.S.note_text == "2 new saves from files" and data["save:Agnar 3"] == "gun_damage=0.32;_r=1"
+        and callbacks.lastNote == "2 new saves from files" and data["save:Agnar 3"] == "gun_damage=0.32;_r=1"
         and folder["Agnar 2.json"].text == "gun_damage=0.31;_r=0")
     press(a, "Look for new files")
     tick(40)
-    check("Nothing new says so", a.S.note_text == "No new files in mods/AgiisEuphoria/Saves" and #a.Sv.names == 5)
+    check("Nothing new says so", callbacks.lastNote == "No new files in mods/AgiisEuphoria/Saves" and #a.Sv.names == 5)
     folder["Shopping.json"] = {name="Shopping", text=""}
     folder["Virus.json"] = {name="Virus", text="gun_damage=1);os.exit("}
-    a.S.note_text = ""
+    callbacks.lastNote = nil
     a = start()
     tick(40)
-    check("What isn't ours stays out, quietly at the start", #a.Sv.names == 5 and a.S.note_text == ""
+    check("What isn't ours stays out, quietly at the start", #a.Sv.names == 5 and not callbacks.lastNote
         and folder["Shopping.json"].text == "" and folder["Virus.json"] ~= nil)
     press(a, "Look for new files")
     press(a, "Look for new files")
     tick(40)
-    check("And is named when you look", a.S.note_text == "Can't read Shopping: no settings of this mod in it")
+    check("And is named when you look", callbacks.lastNote == "Can't read Shopping: no settings of this mod in it")
     folder["Wild.json"] = {name="A name|that;is=far too long for the menu", text="gun_damage=900;_r=1"}
     press(a, "Look for new files")
     tick(40)
@@ -172,7 +172,7 @@ do -- a full list
     folder["Save 3.json"] = {name="Save 3", text="gun_damage=0.34;_r=1"}
     press(a, "Look for new files")
     tick(60)
-    check("No room: nothing is lost", a.S.note_text == "No room for Save 13: delete a save, then look again" and #a.Sv.names == a.K.MAX_SAVES
+    check("No room: nothing is lost", callbacks.lastNote == "No room for Save 13: delete a save, then look again" and #a.Sv.names == a.K.MAX_SAVES
         and folder["Friend.json"].text == "gun_damage=0.3;_r=1" and folder["Save 3.json"].text == "gun_damage=0.34;_r=1")
     a.Sv.delete("Save 1")
     a.Sv.delete("Save 2")
@@ -194,7 +194,7 @@ do -- VISE's folder was deleted, ours is still there
     a = start()
     tick(40)
     check("Settings and saves come back, the menu key too", a.cfg.gun_damage == 0.27 and a.cfg.log_hits and a.cfg.menu_vk == 0x72
-        and settings == before and data["save:Agnar"] == save and a.S.note_text == "New save from a file: Agnar")
+        and settings == before and data["save:Agnar"] == save and callbacks.lastNote == "New save from a file: Agnar")
     check("And are stored again", string.find(data.cfg, "gun_damage=0.27", 1, true) ~= nil)
     settings = "gun_damage=0.9;_r=1"
     a = start()
@@ -210,7 +210,7 @@ do -- trouble
     tick(60)
     check("Saves work as before, the menu says what's missing", data["save:Agnar"] and a.C.files.info() == "Plugin missing" and #sent == 0)
     press(a, "Look for new files")
-    check("And the button too", string.find(a.S.note_text, "plugins/AgiisCompatibility.asi", 1, true) ~= nil)
+    check("And the button too", string.find(callbacks.lastNote, "plugins/AgiisCompatibility.asi", 1, true) ~= nil)
     callbacks[DETECTOR]({installed=true, loaded=true, venues=""})
     tick(5)
     check("An older plugin is no plugin for this", #sent == 0)

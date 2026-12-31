@@ -98,18 +98,20 @@ def exercise(scripts: Path, vise: Path | None, packet: dict) -> None:
 local shown, logged = {}, {}
 vise.log = function(s) table.insert(logged, s) end
 vise.native.available = function() return true end
-vise.ui.draw_rect = ignore
-vise.ui.draw_text = function(_, _, s) table.insert(shown, s) end
+local attempts = 0
+vise.gameui.notice = function(kind, title, body, picture, seconds)
+    assert(kind == "toast" and title == "" and not picture and seconds == 15)
+    attempts += 1
+    if attempts == 1 then return false, "not ready" end
+    table.insert(shown, body)
+    return 1
+end
 local function boot(script)
     script()
-    assert(callbacks.hud and not callbacks.tick and not callbacks.unload and not callbacks.menu and next(data) == nil)
-    callbacks.hud()
-    assert(string.find(shown[1], "can't start: scripts/lib/agiis_euphoria_FILE.luau", 1, true))
-    assert(string.find(shown[2], "scripts and plugins", 1, true) and string.find(logged[1], shown[1], 1, true))
-    for _ = 1, 13000 do callbacks.hud() end
-    local n = #shown
-    callbacks.hud()
-    assert(n > 2 and #shown == n, "The message stays on the screen for good")
+    assert(not callbacks.hud and callbacks.tick and not callbacks.unload and not callbacks.menu and next(data) == nil)
+    for _ = 1, 120 do callbacks.tick(0.1) end
+    assert(attempts == 2 and #shown == 1 and string.find(shown[1], "can't start: scripts/lib/agiis_euphoria_FILE.luau", 1, true))
+    assert(string.find(shown[1], "scripts and plugins", 1, true) and string.find(logged[1], shown[1], 1, true))
 end
 '''
     for name, module in [("missing", b'error("absent")'), ("mismatched", b'return {version="old", install=function() end}')]:
@@ -188,7 +190,7 @@ shots:_activate(damage_row("Standard shot damage"))
 M.run_actions()
 assert(body.value==46 and limb.value==38 and cfg.gun_damage==0.46 and cfg.limb_damage==0.38)
 print("PASS  Shots sliders and shortcut work in the installed UI kit")
-assert(callbacks.tick and callbacks.hud and callbacks.unload)
+assert(callbacks.tick and not callbacks.hud and callbacks.unload)
 callbacks.tick(1/60)
 assert(Sv.save("Offline") and Sv.load("Offline"))
 local prior = data["save:Offline"]

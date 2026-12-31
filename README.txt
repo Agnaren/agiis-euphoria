@@ -97,7 +97,7 @@ ALSO INCLUDED FROM 7.6.0
   anyone and Allies too both on, the one you aim at can be hurt and die.
 - The mod waits while you hold someone, someone holds you, or you drag or
   carry someone. Shoot someone you hold: they bleed, but stay in the hold.
-- When you're in the game, a green message says that the mod is ready and which
+- When you're in the game, a VISE toast says that the mod is ready and which
   button opens the menu. If a file is missing, a message says which one.
 - Rubber bullets don't kill any more. The mod treated the game's rubber ammo
   like real bullets. Now it sees when it's loaded, and nobody bleeds or dies
@@ -183,9 +183,9 @@ ALSO INCLUDED FROM 7.5.3
 - Near a Fight Club ring, open F1 > Main. Look for Blood only and the name
   of the venue. Agii can add facial blood and drops. Fight Club controls
   the health bar, knockdowns and recovery. Leave the area for normal play.
-- A green confirmation appears after your character loads. An amber notice
-  means Fight Club has not loaded yet or Agii is off. The menu also shows
-  the new value when you change a setting.
+- VISE shows a toast after your character loads. It confirms protection
+  or tells you if Fight Club has not loaded yet or Agii is off. Settings
+  changes also use VISE toasts. Holding a slider shows the final value.
 - In free roam, keep Better fist fights, Ground fight, Knockouts and Fist
   knockouts on. When the game puts you on top of your opponent, keep
   pressing R2. Each sequence takes 6 to 11 connected punches on Standard and
@@ -231,8 +231,8 @@ If F1 does nothing, look for the message "Agii's Euphoria is ready" a few
 seconds after you're in the game.
 - You see it: the mod runs. Many laptops need Fn + F1. On a controller, hold R1
   and press D-pad Up. If it names another key, that's the one set in Main.
-- You see an amber message: it says what's wrong, like a file that is missing.
-- You see nothing: the mod isn't running. Close the game and check these.
+- You see a warning: it says what's wrong, like a file that is missing.
+- You see nothing: check vise.log for startup messages and verify these files.
   1. vise_core.dll is in the game folder and vise-luau.asi in its plugins
      folder. If that one is gone, look under Protection history in Windows
      Security. Get the newest VISE, and only from its own page:

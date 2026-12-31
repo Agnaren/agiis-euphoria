@@ -31,7 +31,7 @@ local function saveNow(app)
     for _, row in app.menu.specs[app.menu.save_tab] do
         if row.label == "Save now" then
             row.fn()
-            return app.state.note_text
+            return callbacks.lastNote
         end
     end
     error("No Save now action")
@@ -95,12 +95,12 @@ waitSeconds(4)
 check("Retries wait five seconds", attempts == 1)
 vise.storage.set = storeValue
 waitSeconds(1)
-check("Retry persists changes and confirms recovery", a.state.note_text == "Settings saved" and same(a.cfg, a.store.decode(data.cfg)))
+check("Retry persists changes and confirms recovery", callbacks.lastNote == "Settings saved" and same(a.cfg, a.store.decode(data.cfg)))
 a = fresh(seed)
 a.menu.set_from_ui({k = "t", key = "blood_on"}, not a.cfg.blood_on)
 vise.storage.set = offline
 callbacks.tick(0.01)
-check("Autosave survives a thrown write error", same(data, seed) and string.find(a.state.note_text, "not saved", 1, true))
+check("Autosave survives a thrown write error", same(data, seed) and string.find(callbacks.lastNote, "not saved", 1, true))
 vise.storage.set = storeValue
 callbacks.unload()
 check("Unload retries pending settings", same(a.cfg, a.store.decode(data.cfg)))

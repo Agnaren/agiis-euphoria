@@ -22,9 +22,10 @@ local function start()
     vise.native.available=function() return true end
     vise.input.is_down,vise.input.just_pressed=no,no
     vise.input.is_key_down=function(vk) return p.keys[vk]==true end
-    vise.ui.viewport_size=function() return 1920,1080 end
-    vise.ui.draw_text=function(_,_,s) table.insert(p.drawn,s) end
-    vise.ui.draw_rect=ignore
+    vise.gameui.notice=function(_,_,s,_,seconds)
+        table.insert(p.drawn,{text=s,seconds=seconds})
+        return #p.drawn
+    end
     replies["PLAYER::PLAYER_PED_ID"]=function() return player end
     replies["ENTITY::DOES_ENTITY_EXIST"]=function() return true end
     replies["ENTITY::GET_ENTITY_COORDS"]=function(k) return if k==h then 2 else 0,0,1 end
@@ -61,9 +62,8 @@ local function start()
     end
     function p.said(text) return string.find(table.concat(p.logs,"\n"),text,1,true)~=nil end
     function p.shows(text)
-        p.drawn={}
-        callbacks.hud()
-        return string.find(table.concat(p.drawn,"\n"),text,1,true)~=nil
+        local last=p.drawn[#p.drawn]
+        return last and string.find(last.text,text,1,true)~=nil
     end
     function p.f1()
         local n=p.opens
@@ -102,8 +102,7 @@ do
     check("It says so on the screen",p.shows("Agii's Euphoria stopped because of an error") and p.said("Agii's Euphoria stopped."))
     p.run(200)
     check("Nobody is touched any more",p.mx==200 and not p.f1() and p.shows("stopped because of an error"))
-    p.run(700)
-    check("And the message goes away",not p.shows("stopped because of an error"))
+    check("VISE owns the final warning for 30 seconds",p.drawn[#p.drawn].seconds==30)
 end
 do
     local a,p=start()
@@ -119,9 +118,10 @@ do
     local n=p.updates
     p.run(610)
     check("It tries again now and then ("..p.updates-n.." times in 25 seconds)",p.updates-n>=8 and p.updates-n<=12)
+    p.drawn={}
     p.broken=false
     p.run(200)
-    check("And works again once the error is gone",a.S.tracked[h]~=nil and p.mx==100200 and p.f1() and not a.C.stalled
+    check("And works again once the error is gone",a.S.tracked[h]~=nil and p.mx==100200 and p.f1()
         and not p.shows("can't run right now"))
     local lines=0
     for _,s in p.logs do if string.find(s,"an update failed",1,true) then lines+=1 end end

@@ -43,7 +43,7 @@ fist fight they hit back, get up again and end up out cold or concussed.
 - **Rubber bullets don't kill any more:** load the game's rubber ammo and people flinch, lose their
   breath, buckle and end up out cold, but nobody bleeds or dies of it. See **Guns > Rubber bullets**.
 - **On a controller, R1 + D-pad Up opens the menu.** Pick your own buttons with **Main > Pad: hold**
-  and **Pad: press**. A green message says when the mod is ready.
+  and **Pad: press**. A VISE toast says when the mod is ready.
 
 ## Also new since 7.5.6
 
@@ -139,11 +139,11 @@ row in **F1 > Main** says when it is paused, and it comes back by itself.
 
 ## Fight Club VI
 
-Agii shows **Fight Club compatibility detected** in green for five seconds
+VISE shows **Fight Club compatibility detected** for five seconds
 once the character is visible in gameplay and the DLL has loaded. Protection
 starts immediately. Loading screens, character switches and the F1 menu delay
-the message. If Agii is off or only the file is present, an amber status
-explains why. The green check confirms that Agii enabled protection.
+the message. If Agii is off or only the file is present, the toast
+explains why. Look for **Ring protection enabled** to confirm protection.
 **F1 > Main** shows **Fight Club** as **Auto**, then **Euphoria** changes
 to **Blood only** near a ring. No compatibility settings are needed.
 The master switch and Blood settings
@@ -309,9 +309,9 @@ opens the menu.
 **You see it, but F1 does nothing.** Many laptops need Fn + F1. On a controller, hold R1 and press
 D-pad Up. If the message names another key, that's the one set under **Main > Menu key**.
 
-**You see an amber message.** It says what's wrong, like a file that is missing.
+**You see a warning.** It says what's wrong, like a file that is missing.
 
-**You see no message.** Then the mod isn't running. Close the game and check these:
+**You see no message.** Check `vise.log` for startup messages if toasts are unavailable. If the menu also fails to open, check these:
 
 1. **VISE is there.** Your game folder has `vise_core.dll`, and its `plugins` folder has
    `vise-luau.asi`, which runs every Luau mod. If that one is gone, look under Protection history in
